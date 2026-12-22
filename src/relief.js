@@ -187,6 +187,7 @@ const VIEWS = {
   front: { az: 0, el: 9 },
   side: { az: 90, el: 20 },
   low: { az: -36, el: 7 },
+  corner: { az: -49, el: 22.5 },
   // Time runs left to right across the screen with the bass range behind it:
   // the readable way to show a whole song at once. Seen from this side the time
   // axis would otherwise run right to left, hence the flip.
@@ -236,6 +237,7 @@ export class Relief {
     // snapping to a preset path.
     this.auto = { on: false, speed: 1, ramp: 0, t: 0, idleUntil: 0, last: performance.now() };
     this.userActive = false;
+    this.moved = false; // the camera has been taken off its named view by hand
     this._off = new THREE.Vector3();
     this._sph = new THREE.Spherical();
     this._col = new THREE.Color();
@@ -339,7 +341,7 @@ export class Relief {
     // Give the camera back the moment it is touched, and only ease auto move
     // back in once the user has let go for a moment.
     c.addEventListener('change', () => { this.dirty = true; });
-    c.addEventListener('start', () => { this.userActive = true; this.auto.ramp = 0; });
+    c.addEventListener('start', () => { this.userActive = true; this.moved = true; this.auto.ramp = 0; });
     c.addEventListener('end', () => {
       this.userActive = false;
       this.auto.idleUntil = performance.now() + 1800;
@@ -623,6 +625,7 @@ export class Relief {
   setView(name, animate = true) {
     const v = VIEWS[name] || VIEWS.reference;
     this.viewFlip = !!v.flip;
+    this.moved = false;
     this.applyReverse();
     const up = v.top ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
     if (!this.camera.up.equals(up)) {

@@ -33,6 +33,7 @@ const moving = (look) => ({
 });
 
 export const PRESETS = {
+  'Neon Blocks': moving({ mode: 'blocks', palette: 'Neon', loopSec: 14 }),
   'Sunset Blocks': moving({ mode: 'blocks', palette: 'Sunset' }),
   'Ember Ridges': moving({ mode: 'ridges', palette: 'Ember', backdrop: 'horizon', skirt: 0.34, crestShade: 0.55, crestLen: 0.35, lineOpacity: 0.2 }),
   'Neon Lines': moving({ mode: 'lines', palette: 'Neon', backdrop: 'still', skirt: 0, lineWidth: 1.4, lineOpacity: 1, fog: 0.4, baseFade: 0, rim: 0, shadowStr: 0 }),

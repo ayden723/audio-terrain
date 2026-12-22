@@ -23,7 +23,7 @@ export const EXPLAIN = {
   d: { text: 'Save the sound made from the image as a WAV file.' },
 
   // look
-  preset: { text: 'A complete look in one pick: what the terrain is made of, its colors and its light. It never touches the shape.', preview: 'options' },
+  preset: { text: 'A complete look in one pick: what the terrain is made of, its colors and its light. It brings the shape that suits it, except for anything you have set yourself.', preview: 'options' },
   mode: { text: 'Surface is one sheet. Blocks are square columns. Ridges are separate ribbons, one per slice of time, and Lines keeps only their outlines.', preview: 'options' },
   ridges: { text: 'How many slices of time are drawn. Fewer is bold and graphic, more is fine and dense.', preview: 'ends' },
   skirt: { text: 'How far each ribbon hangs below its own crest. At 0 every ribbon is a solid wall down to the floor.', preview: 'ends', ends: [0, 0.1, 1.2], zoom: 1.5 },

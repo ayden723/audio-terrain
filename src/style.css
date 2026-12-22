@@ -2,7 +2,7 @@
 @import './shared/wipe.css';
 
 :root {
-  --paper: #130c1c;
+  --paper: #0b0a18;
   --ink: #efe7d8;
   --chrome: rgba(28, 25, 21, 0.86);
   --chrome-text: #ece3d2;
