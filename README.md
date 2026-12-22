@@ -64,7 +64,7 @@ Dropping an image does two things at once: the picture becomes terrain, and it i
 **always synthesized into audio automatically**, so it can be played back and
 saved as a WAV without pressing anything.
 
-**Source → Terrain from** picks which one you are looking at:
+**Image → Terrain from** picks which one you are looking at:
 
 - **Image pixels** — brightness becomes height directly, the crisper of the two.
   Image x is time (the depth axis), image y is frequency, so the picture reads
@@ -79,8 +79,8 @@ with the analysis so the picture and its sound line up.
 
 ### Live input
 
-**Source → Live: microphone / input** captures an input device; **Live: share tab
-/ system** opens the browser's picker so you can share a tab or your whole system
+**Live input → Use a microphone or input** captures an input device; **Share a tab
+or system sound** opens the browser's picker so you can share a tab or your whole system
 audio. The terrain then generates continuously as sound arrives, newest ridge at
 the front, and you can orbit and pan while it runs.
 
@@ -94,26 +94,35 @@ The live path reads two `AnalyserNode`s per column — 4096 and 16384 — and bl
 them by frequency, mirroring the multi-resolution STFT the offline path uses, so
 the short window keeps transients sharp while the long one resolves bass. Level is
 auto-gained against a running peak, so quiet passages still fill the height range.
-**Window (s)** sets how much time the visible terrain spans, which is also what
+**Seconds on screen** sets how much time the visible terrain spans, which is also what
 sets the scroll rate. Both capture APIs need a secure context (localhost or HTTPS).
 
-### Waterfall
+### Ways to show a track
 
-**Waterfall → Scroll with audio** switches from showing the whole file at once to
-a moving window that scrolls as the audio plays, newest ridge at the front. You
-can still orbit and pan freely while it runs. The **Loop** button in the transport
-restarts playback at the end so the waterfall runs continuously.
+Three buttons above the transport choose how the audio is laid out over time:
 
-Because a window shows only part of the file, turning it on raises the analysis
-time resolution automatically so one window still holds a full stack of ridges.
-That resolution is capped at 3000 slices, so a very long track gets a coarser
+- **Waterfall** (the default) shows the last few seconds, always moving, newest
+  ridge at the front. **Seconds on screen** sets how many. Before you press play
+  it rests on the opening seconds. With **Loop** on, the end of the track is still
+  rolling away as the beginning comes in.
+- **Reveal** starts empty and draws the whole track in as it plays.
+- **Whole track** shows everything at once with a marker moving through it.
+  **Playhead marker** turns the marker off.
+
+An image opens as **Whole track** unless you have picked a mode yourself. Live
+input is always a waterfall. You can orbit and pan freely in all of them.
+
+Because a waterfall shows only part of the file, it raises the analysis time
+resolution automatically so one window still holds a full stack of ridges. That
+is capped at 4500 slices (3000 on phones), so a very long track gets a coarser
 window than a short one.
 
-### Playback
+### Setting previews
 
-The transport bar syncs a playhead through the terrain — **Cursor** highlights the
-slice currently sounding, **Reveal** draws the terrain in as it plays. In
-waterfall mode the leading edge is the playhead, so no cursor is drawn.
+Hovering a setting shows pictures of what it does, drawn from your own audio.
+Click a picture to use that value; sliders include the current value, so trying
+an extreme can be undone. The card stays put while the pointer is on its way to
+it, even when that crosses other rows (`src/explain.js`).
 
 ### Presentation mode
 
@@ -127,7 +136,7 @@ exactly what you set.
 
 ### Auto move
 
-**Camera → Auto move** orbits the terrain while also swaying the elevation and
+**Time & camera → Auto move** orbits the terrain while also swaying the elevation and
 slowly breathing the zoom, so the view keeps changing rather than just spinning.
 At the default speed it orbits once every 30 seconds; **Motion speed** scales all
 of it together. The motion is applied as small per-frame changes around whatever

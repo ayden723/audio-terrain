@@ -29,12 +29,37 @@
 
     <div id="empty">
       <div class="big">Drop an audio file or an image</div>
-      <div class="sub">or <button id="empty-open" class="link">open one</button></div>
+      <div class="sub">or <button id="empty-open" class="link">open one</button>, or go live with <button id="empty-mic" class="link">a microphone</button><span id="empty-share-wrap"> or <button id="empty-share" class="link">a tab's sound</button></span></div>
     </div>
 
     <div id="hint">drag to orbit · right-drag to pan · scroll to zoom · space play / pause · P present</div>
 
-    <footer id="transport">
+    <footer id="dock">
+      <div id="display" role="group" aria-label="How the track is shown">
+        <button type="button" data-display="waterfall" data-hint="Waterfall: the last few seconds, always moving. New sound comes in at the front and rolls away. Seconds on screen sets how much you see.">
+          <svg viewBox="0 0 40 28" aria-hidden="true">
+            <path class="todo" d="M4 9h6l3-6 4 6h13" />
+            <path d="M4 17h12l3-7 4 7h7M4 25h5l4-8 4 8h13" />
+            <path d="M36 5v19M33 21l3 4 3-4" />
+          </svg>
+          <span><b>Waterfall</b><small>A few seconds at a time</small></span>
+        </button>
+        <button type="button" data-display="reveal" data-hint="Reveal: starts empty and draws the track in as it plays, until the whole thing is standing.">
+          <svg viewBox="0 0 40 28" aria-hidden="true">
+            <path d="M4 22V14M8 22V8M12 22V12M16 22V5M20 22V10" />
+            <path class="todo" d="M24 22v-3M28 22v-3M32 22v-3M36 22v-3" />
+          </svg>
+          <span><b>Reveal</b><small>Draws itself in as it plays</small></span>
+        </button>
+        <button type="button" data-display="whole" data-hint="Whole track: everything at once, start to finish, with a marker that moves through it. The marker can be turned off in Controls.">
+          <svg viewBox="0 0 40 28" aria-hidden="true">
+            <path d="M4 22V14M8 22V8M12 22V12M16 22V5M24 22V9M28 22V13M32 22V7M36 22V15" />
+            <path class="mark" d="M20 25V3" />
+          </svg>
+          <span><b>Whole track</b><small>All at once, with a marker</small></span>
+        </button>
+      </div>
+      <div id="transport">
       <button id="play" title="Play / pause (space)">
         <svg viewBox="0 0 24 24" class="i-play"><path d="M8 5v14l11-7z" /></svg>
         <svg viewBox="0 0 24 24" class="i-pause"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" /></svg>
@@ -42,14 +67,10 @@
       <span id="tcur" class="t">0:00</span>
       <input id="seek" type="range" min="0" max="1000" value="0" step="1" aria-label="Seek" />
       <span id="tdur" class="t">0:00</span>
-      <select id="pmode" title="Playhead style" data-hint="Playhead: Cursor marks the current moment on the terrain, Reveal draws the terrain in as it plays, Off hides it.">
-        <option value="cursor">Cursor</option>
-        <option value="reveal">Reveal</option>
-        <option value="off">Off</option>
-      </select>
       <button id="loop" title="Loop" aria-label="Loop" aria-pressed="true" data-hint="Loop: start again from the beginning when playback reaches the end.">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z" /></svg>
       </button>
+      </div>
     </footer>
 
     <div id="panel"></div>
