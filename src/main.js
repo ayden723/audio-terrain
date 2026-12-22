@@ -1383,10 +1383,24 @@ $('seek').addEventListener('input', (e) => {
   seek(t);
 });
 
+// Only files are for dropping here. Nothing on the page is meant to be carried
+// off, and a drag that starts on highlighted text would take over from a slider.
+window.addEventListener('dragstart', (e) => e.preventDefault());
+const hasFiles = (e) => !!e.dataTransfer?.types.includes('Files');
+
 let dragDepth = 0;
 window.addEventListener('dragover', (e) => e.preventDefault());
-window.addEventListener('dragenter', (e) => { e.preventDefault(); dragDepth++; $('drop').hidden = false; });
-window.addEventListener('dragleave', () => { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) $('drop').hidden = true; });
+window.addEventListener('dragenter', (e) => {
+  e.preventDefault();
+  if (!hasFiles(e)) return;
+  dragDepth++;
+  $('drop').hidden = false;
+});
+window.addEventListener('dragleave', (e) => {
+  if (!hasFiles(e)) return;
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (!dragDepth) $('drop').hidden = true;
+});
 window.addEventListener('drop', (e) => {
   e.preventDefault();
   dragDepth = 0;
