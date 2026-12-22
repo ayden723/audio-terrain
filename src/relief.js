@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { HEIGHT_GLSL, RAMP_GLSL, MOTION_GLSL, SKY_GLSL } from './glsl.js';
+import { BLOCK_UNIFORMS, blockRows, blockMaterial, blockGeometry, countBlocks } from './blocks.js';
 
 // Colours are authored in sRGB and written straight out; no working-space conversion.
 THREE.ColorManagement.enabled = false;
@@ -8,26 +10,17 @@ THREE.ColorManagement.enabled = false;
 // waterfall window a single uniform, lets the display density differ from the
 // analysis density, and gives the shader neighbour lookups for normals + shadows.
 const VERT = /* glsl */ `
-uniform sampler2D uHeights;
-uniform vec2 uDataSize;
-uniform float uW, uHt, uD, uReverse, uWinStart, uWinSpan, uWinWrap, uSkirt;
+${HEIGHT_GLSL}
+uniform float uW, uHt, uD, uReverse, uSkirt;
 uniform vec3 uLightDir;
 uniform float uShadowStr, uShadowLen, uShadowSteps;
 uniform float uIntro, uIntroNear;
 uniform float uRidges, uInstLast, uRowFlip;
 
 varying vec3 vN, vView;
-varying float vH, vCrest, vY, vV, vDist, vShadow;
+varying float vH, vCrest, vY, vV, vU, vDist, vShadow;
 
-float hAt(vec2 uv) {
-  // A window that starts before the data does: silence, or the end of the track
-  // still rolling away when it has just looped.
-  if (uWinStart < 0.0 && uv.y < -0.25 / uDataSize.y) {
-    if (uWinWrap < 0.5) return 0.0;
-    uv.y += 1.0;
-  }
-  return texture2D(uHeights, clamp(uv, vec2(0.0005), vec2(0.9995))).r;
-}
+float landAt(float u, float dv, float ramp) { return shore(hAt(vec2(u, dv)) * ramp, u); }
 
 void main() {
   float u = position.x;
@@ -41,7 +34,8 @@ void main() {
   // exactly its own slice instead of straddling two, which is what aliased.
   float dv = 0.5 / uDataSize.y + (uWinStart + v * uWinSpan) * (1.0 - 1.0 / uDataSize.y);
 
-  float h = hAt(vec2(u, dv));
+  float ramp = edges(v);
+  float h = landAt(u, dv, ramp);
   // Draw-in: ridges rise one after another, starting with the one nearest the
   // camera. At uIntro = 1 every ridge is at full height.
   float rank = uIntroNear > 0.5 ? 1.0 - v : v;
@@ -57,8 +51,8 @@ void main() {
 
   float du = 1.0 / uDataSize.x;
   float dvv = 1.0 / uDataSize.y;
-  float gu = (hAt(vec2(u + du, dv)) - hAt(vec2(u - du, dv))) * 0.5 * uDataSize.x;
-  float gv = (hAt(vec2(u, dv + dvv)) - hAt(vec2(u, dv - dvv))) * 0.5 * uDataSize.y;
+  float gu = (landAt(u + du, dv, ramp) - landAt(u - du, dv, ramp)) * 0.5 * uDataSize.x;
+  float gv = (landAt(u, dv + dvv, ramp) - landAt(u, dv - dvv, ramp)) * 0.5 * uDataSize.y;
   float dhdx = gu / max(uW, 1e-4);
   float dhdz = gv * uWinSpan * zs / max(uD, 1e-4);
   vN = normalize(vec3(-dhdx * uHt, 1.0, -dhdz * uHt));
@@ -71,7 +65,7 @@ void main() {
       if (float(i) > uShadowSteps) break;
       float t = uShadowLen * float(i) / uShadowSteps;
       vec2 sp = vec2(u + L.x * t / max(uW, 1e-4), dv + L.z * t * uWinSpan * zs / max(uD, 1e-4));
-      float hh = hAt(sp) * uHt;
+      float hh = landAt(sp.x, sp.y, ramp) * uHt;
       float ry = crest + L.y * t;
       occ = max(occ, clamp((hh - ry) / (0.3 * uHt + 1e-4), 0.0, 1.0));
     }
@@ -82,6 +76,7 @@ void main() {
   vCrest = crest - y;
   vY = y;
   vV = v;
+  vU = u;
 
   vec4 mv = modelViewMatrix * vec4(p, 1.0);
   vDist = length(mv.xyz);
@@ -97,28 +92,17 @@ uniform vec3 uBg, uShadow, uHighlight, uLine, uAccent, uLightDir;
 uniform vec3 uStops[5];
 uniform float uColorMode, uAmbient, uFillMix, uLineW, uLineOpacity, uRim;
 uniform float uCrestShade, uCrestLen, uBaseFade, uFog, uFogNear, uFogFar;
-uniform float uPlay, uPlayMode, uRidges, uSurface, uHt;
+uniform float uPlay, uPlayMode, uRidges, uSurface, uHt, uWinStart, uWinSpan, uEdge;
 
 varying vec3 vN, vView;
-varying float vH, vCrest, vY, vV, vDist, vShadow;
+varying float vH, vCrest, vY, vV, vU, vDist, vShadow;
 
-vec3 ramp(float t) {
-  t = clamp(t, 0.0, 1.0) * 4.0;
-  float i = floor(min(t, 3.0));
-  float f = t - i;
-  vec3 a = uStops[0], b = uStops[1];
-  if (i > 2.5) { a = uStops[3]; b = uStops[4]; }
-  else if (i > 1.5) { a = uStops[2]; b = uStops[3]; }
-  else if (i > 0.5) { a = uStops[1]; b = uStops[2]; }
-  return mix(a, b, f);
-}
-
-float hash(vec2 p) {
-  return fract(sin(dot(p, vec2(41.0, 289.0))) * 43758.5453);
-}
-
+${RAMP_GLSL}
+${MOTION_GLSL}
+${SKY_GLSL}
 void main() {
   float rg = max(uRidges, 2.0);
+  vec3 behind = backdrop();
   if (uPlayMode > 1.5 && vV > uPlay + 0.5 / rg) discard;
 
   vec3 n = normalize(vN);
@@ -128,12 +112,14 @@ void main() {
   vec3 col = (uColorMode < 0.5)
     ? mix(uShadow, uHighlight, shade)
     : ramp(vH) * (0.45 + 0.75 * shade);
+  vec3 moving = uMotion > 0.5 ? movingColour(uWinStart + vV * uWinSpan, vH) : uLine;
+  if (uMotion > 0.5) col = moving * (0.5 + 0.75 * shade);
 
   // darker the further a fragment sits below its crest (self-shadowing feel)
   float below = clamp(vCrest / max(uCrestLen * uHt, 1e-4), 0.0, 1.0);
   col = mix(col, uShadow, below * uCrestShade);
 
-  col = mix(uBg, col, uFillMix);
+  col = mix(behind, col, uFillMix);
 
   // grazing-angle sheen picks the crests out of the mass
   if (uRim > 0.0) {
@@ -152,7 +138,8 @@ void main() {
   }
   float lw = max(uLineW, 0.0) * 0.5;
   float line = 1.0 - smoothstep(max(lw - 0.5, 0.0) * px, (lw + 0.5) * px, d);
-  col = mix(col, uLine, line * uLineOpacity);
+  // Lines mode has no faces to colour, so there the lines take it
+  col = mix(col, uFillMix < 0.5 ? moving * (uMotion > 0.5 ? 1.25 : 1.0) : uLine, line * uLineOpacity);
 
   // the cursor rides the crest only, so a near ribbon can't flood the frame
   if (uPlayMode > 0.5) {
@@ -162,20 +149,41 @@ void main() {
     col = mix(col, uAccent, near * atCrest * 0.9);
   }
 
-  if (uBaseFade > 0.0) col = mix(uBg, col, smoothstep(0.0, uBaseFade * uHt, vY));
+  // ground melts into the backdrop, and sooner toward the sides
+  float melt = uBaseFade;
+  if (uEdge > 0.0) melt = max(melt, 0.14 * (1.0 - smoothstep(0.0, uEdge, min(vU, 1.0 - vU))));
+  if (melt > 0.0) col = mix(behind, col, smoothstep(0.0, melt * uHt, vY));
 
-  col = mix(col, uBg, clamp(smoothstep(uFogNear, uFogFar, vDist) * uFog, 0.0, 1.0));
-  col += (hash(gl_FragCoord.xy) - 0.5) / 255.0;
+  col = mix(col, behind, clamp(smoothstep(uFogNear, uFogFar, vDist) * uFog, 0.0, 1.0));
+  col += grainAt(gl_FragCoord.xy) / 255.0;
 
   gl_FragColor = vec4(col, 1.0);
 }
 `;
 
+// The backdrop on its own, drawn first and behind everything.
+const SKY_VERT = /* glsl */ `void main() { gl_Position = vec4(position.xy, 1.0, 1.0); }`;
+const SKY_FRAG = /* glsl */ `
+precision highp float;
+uniform vec3 uBg;
+${MOTION_GLSL}
+${SKY_GLSL}
+void main() { gl_FragColor = vec4(backdrop() + grainAt(gl_FragCoord.xy) / 255.0, 1.0); }
+`;
+
+function makeSky(uniforms) {
+  const mat = new THREE.ShaderMaterial({ uniforms, vertexShader: SKY_VERT, fragmentShader: SKY_FRAG, depthTest: false, depthWrite: false });
+  const sky = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat);
+  sky.frustumCulled = false;
+  sky.renderOrder = -1;
+  return sky;
+}
+
 // A view is an orbit direction plus, optionally, a flip of the time axis. The
 // distance is always solved from the terrain's bounds (see solveFit), so any
 // width, depth or window shape gets framed instead of guessed at.
 const VIEWS = {
-  reference: { az: -3, el: 17 },
+  reference: { az: -3, el: 21 },
   front: { az: 0, el: 9 },
   side: { az: 90, el: 20 },
   low: { az: -36, el: 7 },
@@ -211,6 +219,7 @@ export class Relief {
     this.dims = { W: 10, H: 3.4, D: 6 };
     this.disp = { ridges: 260, cols: 0 };
     this.renderScale = 1;
+    this.inset = 0; // pixels on the right that the controls cover
     this.mode = 'ridges';
     this.tex = null;
     this.mesh = null;
@@ -229,6 +238,7 @@ export class Relief {
     this.userActive = false;
     this._off = new THREE.Vector3();
     this._sph = new THREE.Spherical();
+    this._col = new THREE.Color();
 
     this.uniforms = {
       uHeights: { value: null },
@@ -236,6 +246,12 @@ export class Relief {
       uWinStart: { value: 0 },
       uWinSpan: { value: 1 },
       uWinWrap: { value: 0 },
+      uWinNext: { value: 0 },
+      uEdge: { value: 0 },
+      uRampIn: { value: 0 },
+      uRampOut: { value: 0 },
+      uFloorLift: { value: 0.4 },
+      uLoop: { value: new THREE.Vector2(0, 1) },
       uSkirt: { value: 0 },
       uW: { value: 10 },
       uHt: { value: 3.4 },
@@ -244,6 +260,7 @@ export class Relief {
       uRidges: { value: 260 },
       uInstLast: { value: 259 },
       uRowFlip: { value: 0 },
+      uColFlip: { value: 0 },
       uSurface: { value: 0 },
       uBg: { value: new THREE.Color('#cdb697') },
       uShadow: { value: new THREE.Color('#4a4740') },
@@ -271,8 +288,25 @@ export class Relief {
       uPlayMode: { value: 0 },
       uIntro: { value: 1 },
       uIntroNear: { value: 1 },
+      uMotion: { value: 0 },
+      uCycles: { value: 1 },
+      uCycleOff: { value: 0 },
+      uSpread: { value: 0.25 },
+      uColMap: { value: new THREE.Vector2(0, 1) },
+      uSky: { value: 0 },
+      uRes: { value: new THREE.Vector2(1, 1) },
+      uSkyline: { value: new THREE.Vector4(0.6, 0.1, 0, 0) },
+      uPal: { value: [0, 1, 2, 3, 4].map(() => new THREE.Color('#ffffff')) },
+      ...Object.fromEntries(Object.entries(BLOCK_UNIFORMS).map(([k, value]) => [k, { value }])),
     };
     this.intro = null;
+    this.stillness = window.matchMedia('(prefers-reduced-motion: reduce)');
+    this.scrolling = false; // live input: the data itself moves under the grid
+    this.blockMat = blockMaterial(this.uniforms);
+    this.sky = makeSky(this.uniforms);
+    this.scene.add(this.sky);
+    this.glide = {}; // grid sizes on their way to a new value
+    this.cells = null; // the window the cells were last laid out for
 
     this.material = new THREE.ShaderMaterial({
       uniforms: this.uniforms,
@@ -333,6 +367,7 @@ export class Relief {
       this.uniforms.uHeights.value = this.tex;
       this.uniforms.uDataSize.value.set(cols, slices);
     } else {
+      this.tex.clearUpdateRanges();
       this.tex.image.data.set(h);
     }
     this.tex.needsUpdate = true;
@@ -341,6 +376,15 @@ export class Relief {
       this.disp.cols = cols;
       this.rebuild();
     }
+  }
+
+  /** Replace some of the slices, from row `from` on. */
+  patchData(h, from) {
+    const cols = this.tex.image.width;
+    this.tex.image.data.set(h, from * cols);
+    this.tex.addUpdateRange(from * cols, h.length);
+    this.tex.needsUpdate = true;
+    this.dirty = true;
   }
 
   /** Ridge count is the display density, independent of the analysis. */
@@ -353,13 +397,16 @@ export class Relief {
 
   /**
    * Visible slice of the data, as normalised start + span. A negative start
-   * shows flat ground before the data, or its own end when `wrap` is set.
+   * shows flat ground before the data, or its own end when `wrap` is set; `next`
+   * does the same past the end, with the beginning.
    */
-  setWindow(start, span, wrap = false) {
+  setWindow(start, span, wrap = false, next = false) {
     const u = this.uniforms;
     const w = wrap ? 1 : 0;
-    if (u.uWinStart.value === start && u.uWinSpan.value === span && u.uWinWrap.value === w) return;
+    const x = next ? 1 : 0;
+    if (u.uWinStart.value === start && u.uWinSpan.value === span && u.uWinWrap.value === w && u.uWinNext.value === x) return;
     u.uWinWrap.value = w;
+    u.uWinNext.value = x;
     u.uWinStart.value = start;
     u.uWinSpan.value = span;
     this.dirty = true;
@@ -367,12 +414,12 @@ export class Relief {
 
   setMode(mode) {
     if (mode === this.mode) return;
-    const wasSurface = this.mode === 'surface';
+    const was = shapeOf(this.mode);
     this.mode = mode;
     this.uniforms.uSurface.value = mode === 'surface' ? 1 : 0;
     this.uniforms.uFillMix.value = mode === 'lines' ? 0 : 1;
     this.dirty = true;
-    if (wasSurface !== (mode === 'surface')) this.rebuild();
+    if (was !== shapeOf(mode)) this.rebuild();
   }
 
   /** The strip only depends on the column count and on ribbons vs sheet. */
@@ -385,14 +432,87 @@ export class Relief {
       disposeStrips(this.strips);
       this.strips = null;
     }
+    if (this.grid) {
+      this.grid.dispose();
+      this.grid = null;
+    }
     const cols = this.disp.cols;
     if (!cols || !this.tex) return;
+
+    if (this.mode === 'blocks') {
+      this.grid = blockGeometry();
+      this.mesh = new THREE.Mesh(this.grid, this.blockMat);
+      this.mesh.frustumCulled = false;
+      this.scene.add(this.mesh);
+      this.syncGrid(true);
+      return;
+    }
 
     this.strips = makeStrips(cols, this.mode !== 'surface');
     this.mesh = new THREE.Mesh(this.strips.fwd, this.material);
     this.mesh.frustumCulled = false;
     this.scene.add(this.mesh);
     this.syncRidges();
+  }
+
+  /**
+   * Fit the grid to the settings. Sizes glide to their new values rather than
+   * jump, so dragging a slider looks like one thing changing shape.
+   */
+  syncGrid(jump = false) {
+    this.dirty = true;
+    if (!this.grid) return;
+    const u = this.uniforms;
+    const want = this.gridWant || {};
+    const cols = want.uGCols ?? u.uGCols.value;
+    this.glide = {
+      ...want, uGRows: blockRows(cols, this.dims), uW: this.dims.W, uHt: this.dims.H, uD: this.dims.D,
+    };
+    if (jump || this.stillness.matches) this.stepGlide(1);
+  }
+
+  /** Move the gliding sizes a share `k` of the way. Says whether any is still moving. */
+  stepGlide(k) {
+    const u = this.uniforms;
+    let moving = false;
+    for (const [key, to] of Object.entries(this.glide)) {
+      const from = u[key].value;
+      if (from === to) continue;
+      const near = k >= 1 || Math.abs(to - from) <= Math.abs(to) * 0.0015 + 1e-4;
+      u[key].value = near ? to : from + (to - from) * k;
+      moving = true;
+    }
+    if (moving) this.dirty = true;
+    return moving;
+  }
+
+  /** Block settings: uGCols and uGap. */
+  setGrid(values) {
+    this.gridWant = values;
+    this.syncGrid();
+  }
+
+  /**
+   * Keep the cells still when their length changes or the track loops: whatever
+   * is at the front stays at the front, and the rest close up behind it.
+   */
+  anchorCells() {
+    const u = this.uniforms;
+    const start = u.uWinStart.value;
+    const span = u.uWinSpan.value;
+    const cell = span / u.uGRows.value;
+    const end = start + span;
+    const was = this.cells;
+    const lap = u.uLoop.value.y - u.uLoop.value.x;
+    let phase = u.uPhase.value;
+    if (start === 0 && span === 1 && !this.scrolling) phase = 0; // the whole track: cells fit it exactly
+    else if (was && was.cell !== cell) {
+      const x = (was.end + phase) / was.cell;
+      const frac = x - Math.floor(x);
+      phase = (frac + Math.round(end / cell - frac)) * cell - end;
+    } else if (was && was.end - end > 0.5 * lap) phase += lap; // looped back round
+    u.uPhase.value = phase - Math.floor(phase / cell + 0.5) * cell;
+    this.cells = { cell, end };
   }
 
   /** Changing the ridge count is a draw count and two uniforms, not a new mesh. */
@@ -411,7 +531,28 @@ export class Relief {
   orderFor(camera, u, mesh, strips) {
     const highVNear = camera.position.z > 0 !== u.uReverse.value > 0.5;
     u.uRowFlip.value = highVNear ? 1 : 0;
-    mesh.geometry = camera.position.x > 0 ? strips.rev : strips.fwd;
+    u.uColFlip.value = camera.position.x > 0 ? 1 : 0;
+    if (strips) mesh.geometry = camera.position.x > 0 ? strips.rev : strips.fwd;
+  }
+
+  /** Where the terrain's back and front edges fall on screen, and how far round the palette each is. */
+  syncSky(camera, u) {
+    camera.updateMatrixWorld();
+    let hi = -Infinity;
+    let lo = Infinity;
+    for (const x of [-0.5, 0.5]) {
+      for (const z of [-0.5, 0.5]) {
+        const y = this._off.set(x * u.uW.value, 0, z * u.uD.value).project(camera).y * 0.5 + 0.5;
+        hi = Math.max(hi, y);
+        lo = Math.min(lo, y);
+      }
+    }
+    const [from, share] = u.uColMap.value;
+    const turn = (v) => (from + v * share) * u.uCycles.value + u.uCycleOff.value;
+    const back = turn(u.uWinStart.value);
+    // a whole track holds many trips through the palette, too many for the sky
+    const run = Math.min(0.6, turn(u.uWinStart.value + u.uWinSpan.value) - back);
+    u.uSkyline.value.set(Math.min(1.2, hi), Math.max(-0.4, lo), back, back + run);
   }
 
   /* ---------------------------------------------------------- look ----- */
@@ -432,9 +573,20 @@ export class Relief {
   }
 
   setDims({ W, H, D }) {
-    if (W !== undefined) { this.dims.W = W; this.uniforms.uW.value = W; }
-    if (H !== undefined) { this.dims.H = H; this.uniforms.uHt.value = H; }
-    if (D !== undefined) { this.dims.D = D; this.uniforms.uD.value = D; }
+    for (const [key, uni, v] of [['W', 'uW', W], ['H', 'uHt', H], ['D', 'uD', D]]) {
+      if (v === undefined) continue;
+      this.dims[key] = v;
+      if (!this.grid) this.uniforms[uni].value = v; // a grid glides there instead
+    }
+    this.syncGrid();
+  }
+
+  /** Colours part way from one palette to another. */
+  blendPalette(from, to, k) {
+    const u = this.uniforms;
+    from.colours.forEach((c, i) => u.uPal.value[i].set(c).lerp(this._col.set(to.colours[i]), k));
+    u.uBg.value.set(from.bg).lerp(this._col.set(to.bg), k);
+    this.renderer.setClearColor(u.uBg.value, 1);
     this.dirty = true;
   }
 
@@ -451,6 +603,14 @@ export class Relief {
     u.uPlay.value = v;
     u.uPlayMode.value = mode;
     this.dirty = true;
+  }
+
+  /** Keep the terrain clear of controls that cover this much of the right side. */
+  setInset(px) {
+    if (px === this.inset) return;
+    this.inset = px;
+    this.resize();
+    this.reframe(false);
   }
 
   setRenderScale(s) {
@@ -509,7 +669,7 @@ export class Relief {
    * Smallest distance along `dir` at which every corner of the terrain's bounds
    * sits inside the frustum, for the current aspect ratio.
    */
-  solveFit(dir, right, up, top, dims = this.dims, aspect = this.camera.aspect) {
+  solveFit(dir, right, up, top, dims = this.dims, aspect = this.freeAspect) {
     const { W, H, D } = dims;
     const tgt = new THREE.Vector3(0, top ? 0 : H * 0.3, 0);
     const tv = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
@@ -630,8 +790,9 @@ export class Relief {
       mesh.frustumCulled = false;
       this.snap = {
         uniforms,
+        material,
         mesh,
-        scene: new THREE.Scene().add(mesh),
+        scene: new THREE.Scene().add(mesh, makeSky(uniforms)),
         camera: new THREE.PerspectiveCamera(this.camera.fov, 1, 0.05, 1000),
         target: new THREE.WebGLRenderTarget(sw, sh, { samples: 4 }),
         strips: new Map(),
@@ -655,6 +816,9 @@ export class Relief {
     u.uSurface.value = ridge ? 0 : 1;
     u.uFillMix.value = o.mode === 'lines' ? 0 : 1;
     u.uIntro.value = 1;
+    // heights made for one stretch still take their colours from their own moment
+    u.uColMap.value.set(...(o.moment || [0, 1]));
+    u.uRes.value.set(sw, sh);
     if (o.window) [u.uWinStart.value, u.uWinSpan.value] = o.window;
     u.uPlay.value = 0.5;
     u.uPlayMode.value = o.play ? 1 : 0;
@@ -678,6 +842,19 @@ export class Relief {
     u.uFogNear.value = dist - ext * 0.3;
     u.uFogFar.value = dist + ext * 0.8;
 
+    camera.updateMatrixWorld();
+    this.syncSky(camera, u);
+
+    const grid = o.mode === 'blocks';
+    if (grid) {
+      const b = (this.snap.blocks ||= { geo: blockGeometry(), mat: blockMaterial(u) });
+      mesh.geometry = b.geo;
+      mesh.material = b.mat;
+      u.uGRows.value = blockRows(u.uGCols.value, o.dims);
+      u.uPhase.value = 0;
+      countBlocks(b.geo, u);
+    } else mesh.material = this.snap.material;
+
     const cols = Math.min(tex.image.width, SNAP_COLS);
     const key = `${cols}:${ridge}`;
     let strip = strips.get(key);
@@ -690,8 +867,8 @@ export class Relief {
       strip = makeStrips(cols, ridge);
       strips.set(key, strip);
     }
-    u.uInstLast.value = setRows(strip, rows) - 1;
-    this.orderFor(camera, u, mesh, strip);
+    if (!grid) u.uInstLast.value = setRows(strip, rows) - 1;
+    this.orderFor(camera, u, mesh, grid ? null : strip);
 
     const r = this.renderer;
     if (target.width !== sw || target.height !== sh) target.setSize(sw, sh);
@@ -728,7 +905,12 @@ export class Relief {
     const pr = Math.min(window.devicePixelRatio || 1, 2) * this.renderScale;
     this.renderer.setPixelRatio(Math.min(pr, 3));
     this.renderer.setSize(w, h, false);
+    this.renderer.getDrawingBufferSize(this.uniforms.uRes.value);
     this.camera.aspect = w / h;
+    this.freeAspect = (w - this.inset) / h;
+    // centre the picture in what the controls leave free
+    if (this.inset) this.camera.setViewOffset(w, h, this.inset / 2, 0, w, h);
+    else this.camera.clearViewOffset();
     this.camera.updateProjectionMatrix();
     this.dirty = true;
   }
@@ -770,6 +952,12 @@ export class Relief {
 
     if (this.onFrame) this.onFrame();
 
+    if (this.grid) {
+      this.stepGlide(1 - Math.exp(-dt * 13));
+      this.anchorCells();
+      countBlocks(this.grid, this.uniforms);
+    }
+
     // A still picture is not drawn again: the canvas keeps the last frame, so an
     // idle page costs the graphics card nothing.
     if (!this.visible || !(moving || this.dirty)) return;
@@ -780,9 +968,14 @@ export class Relief {
     this.uniforms.uFogNear.value = dist - ext * 0.3;
     this.uniforms.uFogFar.value = dist + ext * 0.8;
     if (this.mesh) this.orderFor(this.camera, this.uniforms, this.mesh, this.strips);
+    this.sky.visible = this.uniforms.uSky.value > 0;
+    if (this.sky.visible) this.syncSky(this.camera, this.uniforms);
     this.renderer.render(this.scene, this.camera);
   }
 }
+
+/** Which kind of mesh a mode is drawn with. */
+const shapeOf = (mode) => (mode === 'surface' || mode === 'blocks' ? mode : 'ribbon');
 
 /**
  * One strip of the terrain, drawn once per ridge (instanced): a ribbon (crest +

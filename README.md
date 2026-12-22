@@ -49,7 +49,7 @@ grow with the song (gently, so a ten-minute track doesn't turn into a corridor),
 each ridge is analysed as exactly its own slice of time, and anything longer than
 45 seconds opens in the **Timeline** view: time runs left to right across the
 screen with the bass range behind it, so the shape of the whole song reads at a
-glance. A 3-minute song gets about 420 ridges over a depth of 20.
+glance. A 3-minute song gets about 420 ridges over a depth of 48.
 
 Only the ridge count, depth and view are fitted. Change any of them by hand and
 it stays yours: later fits leave it alone until **Reset settings**. Live input
@@ -109,13 +109,26 @@ Three buttons above the transport choose how the audio is laid out over time:
 - **Whole track** shows everything at once with a marker moving through it.
   **Playhead marker** turns the marker off.
 
+On repeat, a song runs from its first sound to its last, skipping the silence at
+either end, and the audio engine does the looping, so there is no gap.
+
 An image opens as **Whole track** unless you have picked a mode yourself. Live
 input is always a waterfall. You can orbit and pan freely in all of them.
 
 Because a waterfall shows only part of the file, it raises the analysis time
-resolution automatically so one window still holds a full stack of ridges. That
+resolution automatically so one window still holds a full stack of ridges. The
+other two are averaged down from that same analysis, so switching is immediate. That
 is capped at 4500 slices (3000 on phones), so a very long track gets a coarser
 window than a short one.
+
+### Looks and moving color
+
+A **Preset** is a whole look: what the terrain is made of (blocks, a surface,
+ridges or lines), its colors and its light. In Sunset Blocks, Ember Ridges and
+Neon Lines the colors move: they go through a palette and back at a steady pace,
+and each row keeps the color of its own moment, so in the waterfall the colors
+roll away with the sound. **Background** sets how the backdrop joins in; *Rolling
+sky* carries each color off the back of the terrain and up behind it.
 
 ### Setting previews
 
@@ -136,16 +149,16 @@ exactly what you set.
 
 ### Auto move
 
-**Time & camera → Auto move** orbits the terrain while also swaying the elevation and
+**View → Auto move** orbits the terrain while also swaying the elevation and
 slowly breathing the zoom, so the view keeps changing rather than just spinning.
-At the default speed it orbits once every 30 seconds; **Motion speed** scales all
+At the default speed it orbits once every 30 seconds; **Move speed** scales all
 of it together. The motion is applied as small per-frame changes around whatever
 framing you chose, eases in instead of starting abruptly, and hands the camera
 back the moment you drag, resuming a couple of seconds after you let go.
 
 ### Loading
 
-Loading names each step (decoding, then each FFT size as it runs) and a newly
+Loading names each step and a newly
 loaded source draws itself in: ridges rise one after another, nearest first.
 Changing a setting afterwards updates the terrain in place.
 
@@ -163,7 +176,8 @@ you how far that is from the elevation data that went in.
 
 Frame an area on the map (north stays up) and press **Hear this area**. The
 result is drawn as a 3D spectrogram with Audio Terrain's own renderer
-(`src/relief.js`) and look presets, plus a **Topographic** look of its own:
+(`src/relief.js`) in a set of still looks (`src/landscape/looks.js`), one of them
+**Topographic**:
 time (west to east) runs into the screen and frequency (south to north) across
 it, so **From the east** looks west over the land, and **Top down** is the map.
 The heights drawn are the ones read back out of the audio, and the playhead
@@ -203,7 +217,7 @@ difference beside it.
 | Range | Loudness range in dB from the lowest to the highest point. |
 | Sea is silent | Off: the lowest point is the floor, for land below sea level. |
 | Overlay | Lays the sound's own map over the real one, georeferenced. |
-| Look / mode | Audio Terrain's presets, and Ridges, Surface or Lines. |
+| Look / mode | A set of colors and light, and Ridges, Surface or Lines. |
 | Ridges | How many ridges are drawn along time (the sound doesn't change). |
 | Height | Vertical scale. ×1 is true scale; auto lifts flat places and shows the factor. |
 | Camera | From the east, low angle, from the north, or top down. Drag to orbit. |
@@ -230,7 +244,9 @@ change the picture a lot.
 | Contrast | Gamma on the heights. Above 1 flattens the quiet parts. |
 | Cast shadows | Terrain self-shadowing, marched toward the light in the vertex shader. |
 | Rim light | Grazing-angle sheen that picks crests out of the mass. |
-| Render mode | Ridges (reference look), Lines (Joy Division), Surface (continuous mesh). |
+| Made of | Surface (continuous mesh), Blocks, Ridges, Lines (Joy Division). |
+| Blocks across | How many blocks span the pitch range. |
+| Soft edges | How gradually the left and right sides come down to the ground. |
 | Render quality | Supersampling multiplier for crisper edges. |
 | Frequency detail | Columns across the frequency axis (Advanced). |
 
@@ -247,17 +263,19 @@ first, which lets the depth test skip the hidden ones before they are shaded,
 and a frame is only drawn when something changed: a still terrain costs the
 graphics card nothing.
 
-Three things keep a full-length song workable:
+Four things keep a full-length song workable:
 
-- **Time resolution is automatic.** The full view never analyses more detail than
-  the ridges it draws; only a waterfall window asks for more.
+- **One analysis serves every display.** It is done once, finely enough for the
+  waterfall, and averaged down for the others.
+- **It is shared between cores.** Slices don't depend on each other, so the worker
+  hands them out in chunks to up to six copies of itself.
 - **Frames per slice are capped at 10.** Averaging 60+ FFT frames per slice looks
   identical and costs six times as much.
 - **Shaping runs in the worker** against a matrix that stays there, so dragging a
   slider never blurs millions of cells on the main thread, and nothing large is
   copied between threads.
 
-A 4-minute track measures about 3s to load, analyse and draw, and orbits at
+A 4-minute track measures about 1.5s to load and analyse on a 12-thread laptop, and orbits at
 60fps on integrated graphics.
 
 - `index.html`, `src/home/` — the Sound Labs home page: animated background,
@@ -275,7 +293,9 @@ A 4-minute track measures about 3s to load, analyse and draw, and orbits at
 - `public/_headers` — security headers applied to every response
 - `src/analysis.worker.js` — multi-resolution STFT, shaping, additive synthesis
 - `src/relief.js` — Three.js scene, geometry and the relief shader
+- `src/blocks.js` — the terrain as a grid of blocks
+- `src/glsl.js` — shader code both share: heights, edges, moving color, backdrop
 - `src/live.js` — live capture and the real-time dual-analyser spectrum
 - `src/shape.js` — image sampling (canvas-bound, so it stays on the main thread)
-- `src/presets.js` — look presets
+- `src/presets.js` — look presets and palettes
 - `src/main.js` — UI, sources, playback

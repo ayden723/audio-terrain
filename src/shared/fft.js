@@ -38,18 +38,57 @@ export function fft(re, im) {
       t = im[i]; im[i] = im[j]; im[j] = t;
     }
   }
-  for (let size = 2; size <= n; size <<= 1) {
-    const half = size >> 1;
-    const step = n / size;
-    for (let i = 0; i < n; i += size) {
-      for (let j = i, k = 0; j < i + half; j++, k += step) {
-        const l = j + half;
-        const tre = re[l] * cos[k] + im[l] * sin[k];
-        const tim = -re[l] * sin[k] + im[l] * cos[k];
-        re[l] = re[j] - tre;
-        im[l] = im[j] - tim;
-        re[j] += tre;
-        im[j] += tim;
+  // Two stages at a time: half the passes over memory of doing them singly.
+  let size = 1;
+  if (Math.log2(n) & 1) {
+    for (let i = 0; i < n; i += 2) {
+      const r = re[i + 1];
+      const m = im[i + 1];
+      re[i + 1] = re[i] - r;
+      im[i + 1] = im[i] - m;
+      re[i] += r;
+      im[i] += m;
+    }
+    size = 2;
+  }
+  for (; size < n; size <<= 2) {
+    const s2 = size * 2;
+    const s3 = size * 3;
+    const s4 = size * 4;
+    const step = n / s4;
+    for (let k = 0; k < size; k++) {
+      const c1 = cos[k * step];
+      const s1 = sin[k * step];
+      const c2 = cos[k * step * 2];
+      const n2 = sin[k * step * 2];
+      const c3 = c1 * c2 - s1 * n2;
+      const n3 = s1 * c2 + c1 * n2;
+      for (let a = k; a < n; a += s4) {
+        const b = a + size;
+        const c = a + s2;
+        const d = a + s3;
+        const br = re[b] * c2 + im[b] * n2;
+        const bi = im[b] * c2 - re[b] * n2;
+        const cr = re[c] * c1 + im[c] * s1;
+        const ci = im[c] * c1 - re[c] * s1;
+        const dr = re[d] * c3 + im[d] * n3;
+        const di = im[d] * c3 - re[d] * n3;
+        const pr = re[a] + br;
+        const pi = im[a] + bi;
+        const qr = re[a] - br;
+        const qi = im[a] - bi;
+        const rr = cr + dr;
+        const ri = ci + di;
+        const tr = cr - dr;
+        const ti = ci - di;
+        re[a] = pr + rr;
+        im[a] = pi + ri;
+        re[c] = pr - rr;
+        im[c] = pi - ri;
+        re[b] = qr + ti;
+        im[b] = qi - tr;
+        re[d] = qr - ti;
+        im[d] = qi + tr;
       }
     }
   }

@@ -6,7 +6,7 @@
 const MARK = '#ff2bd6';
 
 // preview: 'ends' (the slider's extremes, or the values in `ends`), 'options'
-// (one per choice), 'toggle' (off / on) or 'mark' (the colour swapped for pink,
+// (one per choice), 'toggle' (off / on) or 'mark' (the color swapped for pink,
 // to show where it lands). zoom moves the camera in for fine detail; reframe
 // refits it, as the app does when the terrain changes size; play shows the
 // playhead; also pins other settings for the drawing, and caption says so. No
@@ -23,14 +23,26 @@ export const EXPLAIN = {
   d: { text: 'Save the sound made from the image as a WAV file.' },
 
   // look
-  preset: { text: 'A complete look in one pick: colours, lighting, lines and render mode. It never touches the analysis or the shape.', preview: 'options' },
-  mode: { text: 'Ridges are separate ribbons, one per slice of time. Lines keeps only their outlines. Surface joins the slices into one sheet.', preview: 'options' },
+  preset: { text: 'A complete look in one pick: what the terrain is made of, its colors and its light. It never touches the shape.', preview: 'options' },
+  mode: { text: 'Surface is one sheet. Blocks are square columns. Ridges are separate ribbons, one per slice of time, and Lines keeps only their outlines.', preview: 'options' },
   ridges: { text: 'How many slices of time are drawn. Fewer is bold and graphic, more is fine and dense.', preview: 'ends' },
   skirt: { text: 'How far each ribbon hangs below its own crest. At 0 every ribbon is a solid wall down to the floor.', preview: 'ends', ends: [0, 0.1, 1.2], zoom: 1.5 },
   height: { text: 'How tall the loudest sounds stand.', preview: 'ends' },
   smooth: { text: 'Blurs the terrain across pitch, and a little across time. Low keeps every spike, high gives rolling hills.', preview: 'ends', zoom: 1.4 },
+  edge: { text: 'How gradually the left and right sides come down to the ground. At 0 they are cut off straight.', preview: 'ends' },
   range: { text: 'How far below the loudest sound the floor sits. Low shows only the loudest peaks, high lifts quiet detail out of the floor.', preview: 'ends', unit: ' dB' },
   gamma: { text: 'Bends the height curve. Low lifts quiet sounds toward the peaks, high sinks them so only the loudest stand out.', preview: 'ends' },
+
+  // blocks
+  blockCols: { text: 'How many blocks span the pitch range. Fewer is chunky, more is fine.', preview: 'ends' },
+  gap: { text: 'The space between blocks.', preview: 'ends' },
+
+  // moving color
+  motion: { text: 'The colors go through a palette and back at a steady pace as the song plays, and roll away with the sound they belong to.', preview: 'toggle' },
+  palette: { text: 'The set of colors to move through. All, in turn fades from one to the next.', preview: 'options' },
+  loopSec: { text: 'How long one trip through the palette and back takes. It is nudged so a repeating song joins up.', preview: 'ends' },
+  backdrop: { text: 'How the background moves with the colors. Rolling sky carries each color off the back of the terrain and up behind it.', preview: 'options' },
+  spread: { text: 'How much the color also shifts from the floor to the peaks.', preview: 'ends' },
 
   // time
   windowSec: { text: 'How many seconds of sound the waterfall holds at once. Fewer moves faster and shows more detail.', preview: 'ends', ends: [2, 15], unit: ' s' },
@@ -55,18 +67,18 @@ export const EXPLAIN = {
   depth: { text: 'How long the terrain is along the time axis.', preview: 'ends', reframe: true },
   reverse: { text: 'Flips which end of the terrain is the start of the audio.', preview: 'toggle' },
 
-  // colour & light
-  colorMode: { text: 'Lit relief shades between the Shadow and Highlight colours by how the light falls. Colour ramp colours by loudness instead.', preview: 'options' },
-  bg: { text: 'The paper behind the terrain, and the colour that distance fades into.', preview: 'mark' },
-  shadow: { text: 'The colour of slopes facing away from the light, and of ribbon faces below the crest.', preview: 'mark' },
-  highlight: { text: 'The colour of slopes facing the light, and of the rim light.', preview: 'mark' },
+  // color & light
+  colorMode: { text: 'By light shades between the Shadow and Highlight colors. By loudness colors quiet to loud instead.', preview: 'options' },
+  bg: { text: 'The paper behind the terrain, and the color that distance fades into.', preview: 'mark' },
+  shadow: { text: 'The color of slopes facing away from the light, and of ribbon faces below the crest.', preview: 'mark' },
+  highlight: { text: 'The color of slopes facing the light, and of the rim light.', preview: 'mark' },
   line: { text: 'The line drawn along every crest, or the grid lines in Surface mode. Line strength sets how visible it is.', preview: 'mark', also: { lineOpacity: 1 }, caption: 'In pink, at full strength: its lines' },
   accent: { text: 'The playhead that rides the terrain during playback, and the seek bar.', preview: 'mark', play: true },
   lineOpacity: { text: 'How strongly the crest lines are drawn, or the grid lines in Surface mode. 0 hides them.', preview: 'ends', zoom: 1.7 },
-  crestShade: { text: 'Darkens each ribbon face toward the Shadow colour the further it drops below its crest.', preview: 'ends', zoom: 1.7 },
+  crestShade: { text: 'Darkens each ribbon face toward the Shadow color the further it drops below its crest.', preview: 'ends', zoom: 1.7 },
   shadowStr: { text: 'How dark the shadows are that peaks throw across the terrain on the side away from the light.', preview: 'ends', zoom: 1.4 },
-  rim: { text: 'A sheen in the Highlight colour on slopes seen edge-on, which picks crests out of the mass.', preview: 'ends', zoom: 1.7 },
-  fog: { text: 'Fades the far side of the terrain into the background colour.', preview: 'ends' },
+  rim: { text: 'A sheen in the Highlight color on slopes seen edge-on, which picks crests out of the mass.', preview: 'ends', zoom: 1.7 },
+  fog: { text: 'Fades the far side of the terrain into the background color.', preview: 'ends' },
   ambient: { text: 'How much light reaches slopes that face away from the light. At 1 the shading goes flat.', preview: 'ends', zoom: 1.4 },
   lightAz: { text: 'The compass direction the light comes from: 0 is the front, 90 the high-pitch side, 180 behind. Moves the highlights and cast shadows around the peaks.', preview: 'ends', ends: [-90, 0, 90], unit: '°', zoom: 1.4 },
   lightEl: { text: 'How high the light sits. Low rakes across and throws long shadows, high lights everything evenly.', preview: 'ends', unit: '°', zoom: 1.4 },
@@ -111,7 +123,7 @@ export function initExplain({ gui, panel, card, hint, inert, canPreview, render 
   function variants(c, spec) {
     if (spec.preview === 'options') return c._values.map((value, i) => ({ value, label: String(c._names[i]) }));
     if (spec.preview === 'toggle') return [{ value: false, label: 'Off' }, { value: true, label: 'On' }];
-    if (spec.preview === 'mark') return [{ value: MARK, label: spec.caption || 'In pink: everything this colour paints' }];
+    if (spec.preview === 'mark') return [{ value: MARK, label: spec.caption || 'In pink: everything this color paints' }];
     // The setting as it stands goes in too, so trying an extreme can be undone.
     const values = [...new Set([...(spec.ends || [c._min, c._max]), c.getValue()])].sort((a, b) => a - b);
     return values.map((value) => ({ value, label: fmt(value) + (spec.unit || '') }));

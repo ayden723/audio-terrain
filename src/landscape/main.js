@@ -20,7 +20,8 @@ import { loadDem } from './dem.js';
 import { lonToMerc, latToMerc, mercToLon, mercToLat, cellMetres } from './geo.js';
 import { plan } from './dsp.js';
 import { Relief } from '../relief.js';
-import { PRESETS, DEFAULT_STOPS, lookUniforms } from '../presets.js';
+import { DEFAULT_STOPS, lookUniforms } from '../presets.js';
+import { LOOKS as SHARED_LOOKS } from './looks.js';
 import { encodeWav } from '../wav.js';
 import { scramble } from '../shared/scramble.js';
 import { wipeIn } from '../shared/wipe.js';
@@ -86,7 +87,7 @@ const CREDITS = {
 
 // Audio Terrain's looks, plus one tinted like a printed topographic map.
 const LOOKS = {
-  ...PRESETS,
+  ...SHARED_LOOKS,
   Topographic: {
     mode: 'surface',
     colorMode: 'ramp',

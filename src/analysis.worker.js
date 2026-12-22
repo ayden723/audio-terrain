@@ -72,30 +72,24 @@ function accumulate(power, map, acc, cols) {
 
 /* ------------------------------------------------------------- analyse --- */
 
-function analyze(source, p, id) {
-  const { samples, sampleRate: sr } = source;
-  const slices = Math.max(2, p.slices | 0);
+/**
+ * Levels in dB for slices `from`..`to` of `total`. `samples` only has to hold the
+ * audio those slices look at; `offset` is where it sits in the track, which is
+ * `length` samples long.
+ */
+function analyzeRows({ samples, offset, length, sampleRate: sr, params: p, total, from, to }) {
+  const rows = to - from;
   const cols = Math.max(8, p.cols | 0);
   const { edges, centers } = bandAxis(cols, p.scale, p.fmin, p.fmax, sr);
-
   const q = QUALITY[p.quality] || QUALITY.high;
-  const L = samples.length / slices;
-  const capPerSlice = Math.max(1, Math.floor(MAX_FRAMES_PER_SIZE / slices));
+  const L = length / total;
+  const capPerSlice = Math.max(1, Math.floor(MAX_FRAMES_PER_SIZE / total));
 
-  const plans = q.sizes.map((N) => {
+  const results = q.sizes.map((N) => {
     let m = Math.max(1, Math.ceil(L / (N / q.overlap)));
     m = Math.min(m, capPerSlice, MAX_FRAMES_PER_SLICE);
     if (m > 1 && m % 2) m++;
-    return { N, m, map: columnMap(N, sr, edges, centers, cols) };
-  });
-
-  const totalFrames = plans.reduce((s, pl) => s + pl.m * slices, 0);
-  let done = 0;
-  let lastPost = 0;
-
-  const results = [];
-  for (const plan of plans) {
-    const { N, m, map } = plan;
+    const map = columnMap(N, sr, edges, centers, cols);
     const win = getWindow(N);
     const norm = N / (win.sum * win.sum);
     const re = new Float64Array(N);
@@ -104,16 +98,17 @@ function analyze(source, p, id) {
     const pa = new Float64Array(nb + 1);
     const pb = new Float64Array(nb + 1);
     const acc = new Float64Array(cols);
-    const out = new Float32Array(slices * cols);
+    const out = new Float32Array(rows * cols);
 
-    for (let k = 0; k < slices; k++) {
+    for (let k = 0; k < rows; k++) {
       acc.fill(0);
-      const s0 = k * L;
+      const s0 = (from + k) * L;
+      const at = (j) => Math.round(s0 + ((j + 0.5) * L) / m - N / 2) - offset;
       let count = 0;
       for (let j = 0; j < m; j += 2) {
-        fillFrame(re, samples, Math.round(s0 + ((j + 0.5) * L) / m - N / 2), win.arr, N);
+        fillFrame(re, samples, at(j), win.arr, N);
         const paired = j + 1 < m;
-        if (paired) fillFrame(im, samples, Math.round(s0 + ((j + 1.5) * L) / m - N / 2), win.arr, N);
+        if (paired) fillFrame(im, samples, at(j + 1), win.arr, N);
         else im.fill(0);
 
         fft(re, im);
@@ -132,44 +127,134 @@ function analyze(source, p, id) {
         accumulate(pa, map, acc, cols);
         count++;
         if (paired) { accumulate(pb, map, acc, cols); count++; }
-
-        done += paired ? 2 : 1;
-        const now = performance.now();
-        if (id != null && now - lastPost > 120) {
-          lastPost = now;
-          self.postMessage({ type: 'progress', id, value: done / totalFrames, size: N });
-        }
       }
       const base = k * cols;
       for (let c = 0; c < cols; c++) out[base + c] = 10 * Math.log10(acc[c] / count + 1e-30);
     }
-    results.push(out);
-  }
+    return out;
+  });
 
   // Blend the resolutions: wide FFTs where columns are narrow (low frequencies),
   // short FFTs where columns are wide (high frequencies).
-  const db = new Float32Array(slices * cols);
+  const db = new Float32Array(rows * cols);
   const blend = sizeBlend(q.sizes, sr, edges, cols);
-  for (let c = 0; c < cols; c++) {
-    const i0 = Math.floor(blend[c]);
-    const t = blend[c] - i0;
-    const A = results[i0];
-    const B = results[Math.min(results.length - 1, i0 + 1)];
-    for (let k = 0; k < slices; k++) {
+  for (let k = 0; k < rows; k++) {
+    for (let c = 0; c < cols; c++) {
+      const i0 = Math.floor(blend[c]);
+      const t = blend[c] - i0;
       const idx = k * cols + c;
-      db[idx] = A[idx] * (1 - t) + B[idx] * t;
+      db[idx] = results[i0][idx] * (1 - t) + results[Math.min(results.length - 1, i0 + 1)][idx] * t;
     }
   }
-
-  return { values: db, slices, cols, freqs: centers, isDb: true };
+  return db;
 }
 
-function specimenData(p) {
+// The slices do not depend on each other, so they are shared out between copies
+// of this worker, one per spare core. Without them (an old browser, or one core)
+// it is all done here.
+const HELPERS = typeof Worker === 'undefined' ? 0 : Math.min(6, (self.navigator?.hardwareConcurrency || 1) - 2);
+let helpers = null;
+
+function getHelpers() {
+  if (helpers) return helpers;
+  helpers = [];
+  try {
+    for (let i = 0; i < HELPERS; i++) helpers.push(new Worker(self.location.href, { type: 'module' }));
+  } catch {
+    helpers.forEach((h) => h.terminate());
+    helpers = [];
+  }
+  return helpers;
+}
+
+/** Have a helper do one chunk, or do it here if that fails. */
+function chunkOn(helper, job) {
+  return new Promise((resolve) => {
+    const pad = Math.max(...(QUALITY[job.params.quality] || QUALITY.high).sizes);
+    const L = job.length / job.total;
+    const offset = Math.max(0, Math.floor(job.from * L) - pad);
+    const samples = job.samples.slice(offset, Math.ceil(job.to * L) + pad);
+    helper.onmessage = (e) => resolve(e.data.values || analyzeRows(job));
+    helper.onerror = (e) => {
+      e.preventDefault();
+      helper.dead = true;
+      resolve(analyzeRows(job));
+    };
+    helper.postMessage({ type: 'rows', job: { ...job, samples, offset } }, [samples.buffer]);
+  });
+}
+
+async function analyze(source, p, id) {
+  const slices = Math.max(2, p.slices | 0);
+  const cols = Math.max(8, p.cols | 0);
+  const { centers } = bandAxis(cols, p.scale, p.fmin, p.fmax, source.sampleRate);
+  const whole = { samples: source.samples, offset: 0, length: source.samples.length, sampleRate: source.sampleRate, params: p, total: slices };
+  const values = new Float32Array(slices * cols);
+  // small enough to be done before helpers would have started
+  const crew = slices * Math.min(8, source.samples.length / slices / 512) < 1500 ? [] : getHelpers().filter((h) => !h.dead);
+  const size = crew.length ? Math.ceil(slices / (crew.length * 4)) : Math.max(64, Math.ceil(slices / 12));
+  let next = 0;
+  let done = 0;
+  // each takes another chunk as it finishes one, so a slow core holds nobody up
+  const work = async (run) => {
+    while (next < slices) {
+      const from = next;
+      const to = (next = Math.min(slices, from + size));
+      values.set(await run({ ...whole, from, to }), from * cols);
+      done += to - from;
+      if (id != null) self.postMessage({ type: 'progress', id, value: done / slices });
+    }
+  };
+  if (crew.length) await Promise.all(crew.map((h) => work((job) => (h.dead ? analyzeRows(job) : chunkOn(h, job)))));
+  else await work(analyzeRows);
+  return { values, slices, cols, freqs: centers, isDb: true };
+}
+
+/** The same analysis in fewer slices, each the average power of the ones it covers. */
+function regroup(d, slices) {
+  if (slices >= d.slices) return d;
+  const { cols } = d;
+  const values = new Float32Array(slices * cols);
+  const acc = new Float64Array(cols);
+  const step = d.slices / slices;
+  for (let k = 0; k < slices; k++) {
+    acc.fill(0);
+    const a = k * step;
+    const b = a + step;
+    for (let s = Math.floor(a); s < b && s < d.slices; s++) {
+      const share = Math.min(b, s + 1) - Math.max(a, s);
+      if (share <= 0) continue;
+      const base = s * cols;
+      for (let c = 0; c < cols; c++) acc[c] += Math.exp(d.values[base + c] * DB_TO_LN) * share;
+    }
+    const base = k * cols;
+    for (let c = 0; c < cols; c++) values[base + c] = Math.log(acc[c] / step + 1e-30) / DB_TO_LN;
+  }
+  return { ...d, values, slices };
+}
+const DB_TO_LN = Math.LN10 / 10;
+
+// The finest analysis of the loaded audio. The waterfall and the whole track are
+// the same sound cut into more or fewer slices, so going between them only
+// regroups this.
+let fine = null; // { key, data }
+
+async function analysisFor(p, id) {
+  const { slices, fine: most, ...rest } = p;
+  const key = JSON.stringify(rest);
+  if (!fine || fine.key !== key || fine.data.slices < slices) {
+    fine = null;
+    fine = { key, data: await analyze(audio, { ...rest, slices: Math.max(slices, most || 0) }, id) };
+  }
+  return regroup(fine.data, slices);
+}
+
+async function specimenData(p) {
   const key = JSON.stringify(p);
   let d = specimenCache.get(key);
   if (!d) {
     if (specimenCache.size >= 8) specimenCache.delete(specimenCache.keys().next().value);
-    d = analyze(specimen, p, null);
+    d = await analyze(specimen, p, null);
     specimenCache.set(key, d);
   }
   return d;
@@ -332,6 +417,21 @@ function pickRows(d, from, to, n) {
   return { ...d, values, slices };
 }
 
+/** What to take the loudest level from: a sample of the track, if it is long. */
+const reference = (d) => (d?.isDb && d.slices > REFERENCE_ROWS ? pickRows(d, 0, 1, REFERENCE_ROWS) : null);
+
+/** Heights for just the rows between two positions, as they come out of the whole. */
+function shapePart(d, p, [from, to]) {
+  const a = Math.max(0, Math.min(d.slices - 1, Math.floor(from * d.slices)));
+  const b = Math.max(a + 1, Math.min(d.slices, Math.ceil(to * d.slices)));
+  const pad = Math.ceil(p.smoothT * 3) + 1; // what smoothing across time reaches for
+  const a0 = Math.max(0, a - pad);
+  const b0 = Math.min(d.slices, b + pad);
+  const rows = { ...d, slices: b0 - a0, values: d.values.subarray(a0 * d.cols, b0 * d.cols) };
+  const heights = shapeHeights(rows, p, reference(d) || d).slice((a - a0) * d.cols, (b - a0) * d.cols);
+  return { heights, from: a };
+}
+
 /** The level that draws at full height, or null for digital silence. */
 function loudest(a) {
   let top = percentile(a, 0.995);
@@ -391,22 +491,32 @@ function shapeHeights(d, p, ref) {
 
 /* -------------------------------------------------------------- router -- */
 
-self.onmessage = (e) => {
-  const m = e.data;
+// One message at a time, in the order they came, though some have to wait.
+let queue = Promise.resolve();
+self.onmessage = (e) => { queue = queue.then(() => handle(e.data)); };
+
+async function handle(m) {
   try {
+    if (m.type === 'rows') {
+      const values = analyzeRows(m.job);
+      self.postMessage({ values }, [values.buffer]);
+      return;
+    }
     if (m.type === 'setAudio') {
       audio = { samples: m.samples, sampleRate: m.sampleRate };
+      fine = null;
       return;
     }
     if (m.type === 'clear') {
       // the source went away (live input took over): let its samples go
       audio = null;
       data = null;
+      fine = null;
       return;
     }
     if (m.type === 'analyze') {
       if (!audio) throw new Error('no audio loaded');
-      data = analyze(audio, m.params, m.id);
+      data = await analysisFor(m.params, m.id);
       self.postMessage({ type: 'analyzed', id: m.id, slices: data.slices, cols: data.cols });
       return;
     }
@@ -415,7 +525,12 @@ self.onmessage = (e) => {
       return;
     }
     if (m.type === 'shape') {
-      const heights = shapeHeights(data, m.params);
+      if (m.part && data) {
+        const { heights, from } = shapePart(data, m.params, m.part);
+        self.postMessage({ type: 'part', id: m.id, heights, from, slices: data.slices, cols: data.cols }, [heights.buffer]);
+        return;
+      }
+      const heights = shapeHeights(data, m.params, reference(data));
       // sized by the matrix they came from, which may be newer than the caller thinks
       self.postMessage({ type: 'heights', id: m.id, heights, slices: data.slices, cols: data.cols }, [heights.buffer]);
       return;
@@ -432,15 +547,15 @@ self.onmessage = (e) => {
       let d = data;
       let ref = null;
       if (m.levels) d = { ...m.levels, isDb: false };
-      else if (m.specimen) d = specimenData(m.analysis);
+      else if (m.specimen) d = await specimenData(m.analysis);
       else if (m.analysis) {
         if (!audio) throw new Error('no audio loaded');
         const n = audio.samples.length;
         const samples = part ? audio.samples.subarray(Math.floor(start * n), Math.ceil((start + span) * n)) : audio.samples;
-        d = analyze({ samples, sampleRate: audio.sampleRate }, m.analysis, null);
-        if (part && data?.isDb) ref = pickRows(data, 0, 1, REFERENCE_ROWS);
+        d = await analyze({ samples, sampleRate: audio.sampleRate }, m.analysis, null);
+        if (part) ref = reference(data);
       } else if (part && d) {
-        if (d.isDb) ref = pickRows(d, 0, 1, REFERENCE_ROWS);
+        ref = reference(d);
         d = pickRows(d, start, start + span, PREVIEW_ROWS);
       }
       const heights = shapeHeights(d, m.shape, ref);
@@ -459,4 +574,4 @@ self.onmessage = (e) => {
   } catch (err) {
     self.postMessage({ type: 'error', id: m.id, message: String((err && err.message) || err) });
   }
-};
+}
