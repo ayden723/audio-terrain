@@ -10,7 +10,7 @@ THREE.ColorManagement.enabled = false;
 const VERT = /* glsl */ `
 uniform sampler2D uHeights;
 uniform vec2 uDataSize;
-uniform float uW, uHt, uD, uReverse, uWinStart, uWinSpan, uSkirt;
+uniform float uW, uHt, uD, uReverse, uWinStart, uWinSpan, uWinWrap, uSkirt;
 uniform vec3 uLightDir;
 uniform float uShadowStr, uShadowLen, uShadowSteps;
 uniform float uIntro, uIntroNear;
@@ -20,6 +20,12 @@ varying vec3 vN, vView;
 varying float vH, vCrest, vY, vV, vDist, vShadow;
 
 float hAt(vec2 uv) {
+  // A window that starts before the data does: silence, or the end of the track
+  // still rolling away when it has just looped.
+  if (uWinStart < 0.0 && uv.y < -0.25 / uDataSize.y) {
+    if (uWinWrap < 0.5) return 0.0;
+    uv.y += 1.0;
+  }
   return texture2D(uHeights, clamp(uv, vec2(0.0005), vec2(0.9995))).r;
 }
 
@@ -229,6 +235,7 @@ export class Relief {
       uDataSize: { value: new THREE.Vector2(1, 1) },
       uWinStart: { value: 0 },
       uWinSpan: { value: 1 },
+      uWinWrap: { value: 0 },
       uSkirt: { value: 0 },
       uW: { value: 10 },
       uHt: { value: 3.4 },
@@ -344,10 +351,15 @@ export class Relief {
     this.syncRidges();
   }
 
-  /** Visible slice of the data, as normalised start + span. */
-  setWindow(start, span) {
+  /**
+   * Visible slice of the data, as normalised start + span. A negative start
+   * shows flat ground before the data, or its own end when `wrap` is set.
+   */
+  setWindow(start, span, wrap = false) {
     const u = this.uniforms;
-    if (u.uWinStart.value === start && u.uWinSpan.value === span) return;
+    const w = wrap ? 1 : 0;
+    if (u.uWinStart.value === start && u.uWinSpan.value === span && u.uWinWrap.value === w) return;
+    u.uWinWrap.value = w;
     u.uWinStart.value = start;
     u.uWinSpan.value = span;
     this.dirty = true;
@@ -596,8 +608,8 @@ export class Relief {
    * the angle the camera is at now. Nothing on screen changes. `o` carries the
    * look to draw: uniforms, mode, ridges, dims, light, reverse, and optionally
    * heights (other data than what is showing), a named view, reframe (fit the
-   * camera to o.dims, as the app does after a resize), zoom and play (show the
-   * playhead). Returns false when there is nothing to draw.
+   * camera to o.dims, as the app does after a resize), zoom, play (show the
+   * playhead) and window (start and span of the data to show). Returns false when there is nothing to draw.
    */
   snapshot(canvas, o) {
     const tex = o.heights ? this.makeTexture(o.heights.data, o.heights.slices, o.heights.cols) : this.tex;
@@ -643,6 +655,7 @@ export class Relief {
     u.uSurface.value = ridge ? 0 : 1;
     u.uFillMix.value = o.mode === 'lines' ? 0 : 1;
     u.uIntro.value = 1;
+    if (o.window) [u.uWinStart.value, u.uWinSpan.value] = o.window;
     u.uPlay.value = 0.5;
     u.uPlayMode.value = o.play ? 1 : 0;
 

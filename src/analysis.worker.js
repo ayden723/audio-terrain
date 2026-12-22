@@ -315,33 +315,64 @@ function percentile(a, p) {
   return s[Math.min(n - 1, Math.max(0, Math.round(p * (n - 1))))];
 }
 
-/** dB (or image luminance) -> 0..1 heights. */
-function shapeHeights(d, p) {
-  if (!d) throw new Error('nothing to shape yet');
-  const { slices, cols, isDb } = d;
-  const a = d.values.slice();
+const PREVIEW_ROWS = 512;   // most rows a what-if thumbnail can use
+const REFERENCE_ROWS = 256; // enough of the track to find its loudest level
 
-  if (isDb && p.tilt && d.freqs) {
+/** Rows of a matrix, `n` of them spread evenly between two positions (0..1). */
+function pickRows(d, from, to, n) {
+  const a = Math.min(d.slices - 2, Math.max(0, Math.floor(from * d.slices)));
+  const b = Math.min(d.slices, Math.max(a + 2, Math.ceil(to * d.slices)));
+  const slices = Math.min(n, b - a);
+  if (slices === d.slices) return d;
+  const values = new Float32Array(slices * d.cols);
+  for (let i = 0; i < slices; i++) {
+    const s = a + Math.floor((i * (b - a)) / slices);
+    values.set(d.values.subarray(s * d.cols, (s + 1) * d.cols), i * d.cols);
+  }
+  return { ...d, values, slices };
+}
+
+/** The level that draws at full height, or null for digital silence. */
+function loudest(a) {
+  let top = percentile(a, 0.995);
+  // Digital silence has no loudest part to measure the rest against: it would
+  // all sit at the reference level and draw as one full-height slab. A file
+  // that is silent but for a blip is measured against the blip instead.
+  if (top < SILENCE_DB) {
+    top = -Infinity;
+    for (let i = 0; i < a.length; i++) if (a[i] > top) top = a[i];
+    if (top < SILENCE_DB) return null;
+  }
+  return top;
+}
+
+/** Treble lift and smoothing, on a copy. */
+function levels(d, p) {
+  const { slices, cols } = d;
+  const a = d.values.slice();
+  if (d.isDb && p.tilt && d.freqs) {
     for (let c = 0; c < cols; c++) {
       const t = p.tilt * Math.log2(Math.max(d.freqs[c], 1) / 1000);
       for (let s = 0; s < slices; s++) a[s * cols + c] += t;
     }
   }
+  return blur2d(a, slices, cols, p.smoothF, p.smoothT);
+}
 
-  blur2d(a, slices, cols, p.smoothF, p.smoothT);
+/**
+ * dB (or image luminance) -> 0..1 heights. `ref` is the whole track when `d` is
+ * only a stretch of it, so a quiet stretch stays quiet.
+ */
+function shapeHeights(d, p, ref) {
+  if (!d) throw new Error('nothing to shape yet');
+  const { isDb } = d;
+  const a = levels(d, p);
 
   let lo = 0;
   let span = 1;
   if (isDb) {
-    let top = percentile(a, 0.995);
-    // Digital silence has no loudest part to measure the rest against: it would
-    // all sit at the reference level and draw as one full-height slab. A file
-    // that is silent but for a blip is measured against the blip instead.
-    if (top < SILENCE_DB) {
-      top = -Infinity;
-      for (let i = 0; i < a.length; i++) if (a[i] > top) top = a[i];
-      if (top < SILENCE_DB) return new Float32Array(a.length);
-    }
+    const top = loudest(ref ? levels(ref, { ...p, smoothT: 0 }) : a);
+    if (top === null) return new Float32Array(a.length);
     lo = top - p.range;
     span = Math.max(1e-6, p.range);
   }
@@ -396,15 +427,26 @@ self.onmessage = (e) => {
     }
     if (m.type === 'preview') {
       // A what-if for the explainer card. It never replaces the resident matrix.
+      const [start, span] = m.win || [0, 1];
+      const part = span < 1;
       let d = data;
+      let ref = null;
       if (m.levels) d = { ...m.levels, isDb: false };
       else if (m.specimen) d = specimenData(m.analysis);
       else if (m.analysis) {
         if (!audio) throw new Error('no audio loaded');
-        d = analyze(audio, m.analysis, null);
+        const n = audio.samples.length;
+        const samples = part ? audio.samples.subarray(Math.floor(start * n), Math.ceil((start + span) * n)) : audio.samples;
+        d = analyze({ samples, sampleRate: audio.sampleRate }, m.analysis, null);
+        if (part && data?.isDb) ref = pickRows(data, 0, 1, REFERENCE_ROWS);
+      } else if (part && d) {
+        if (d.isDb) ref = pickRows(d, 0, 1, REFERENCE_ROWS);
+        d = pickRows(d, start, start + span, PREVIEW_ROWS);
       }
-      const heights = shapeHeights(d, m.shape);
-      self.postMessage({ type: 'preview', id: m.id, heights, slices: d.slices, cols: d.cols }, [heights.buffer]);
+      const heights = shapeHeights(d, m.shape, ref);
+      // `whole` heights cover the full track, so the window still applies to them
+      const whole = !!m.levels;
+      self.postMessage({ type: 'preview', id: m.id, heights, slices: d.slices, cols: d.cols, whole }, [heights.buffer]);
       return;
     }
     if (m.type === 'synth') {

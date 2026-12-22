@@ -33,9 +33,10 @@ const S = {
   width: 10,
   depth: 6,
   reverse: false,
-  // waterfall
-  waterfall: false,
-  windowSec: 4,
+  // playback: how the audio is laid out over time (see DISPLAYS)
+  display: 'waterfall',
+  windowSec: 6, // seconds on screen in the waterfall
+  marker: true, // the line marking the current moment on the whole track
   loop: true,
   // look — seeded from the default preset so the two can't drift apart
   preset: 'Blueprint',
@@ -55,9 +56,13 @@ const S = {
   synthDuration: 12,
   synthRange: 55,
   synthRows: 512,
-  // playback
-  playMode: 'cursor',
 };
+
+const DISPLAYS = ['waterfall', 'reveal', 'whole'];
+const isFall = (s = S) => s.display === 'waterfall';
+// Until you pick a display yourself, audio gets the waterfall and an image is
+// shown whole, since a picture cut into strips is no longer the picture.
+let displayPicked = false;
 
 // Taken before anything mutates S, so Reset always has a true baseline.
 const DEFAULTS = structuredClone(S);
@@ -132,14 +137,20 @@ function call(msg, transfer, onProgress) {
 
 /* ------------------------------------------------------------ analysis -- */
 
+const MAX_SLICES = Math.min(
+  relief.renderer.capabilities.maxTextureSize,
+  window.matchMedia('(pointer: coarse)').matches || navigator.deviceMemory <= 4 ? 3000 : 4500
+);
+
 /**
  * How many time slices to analyse. The full view can never show more detail than
  * the ridges it draws, so it stays cheap; a waterfall window shows only a
- * fraction of the file at a time and needs proportionally more.
+ * fraction of the file at a time and needs proportionally more, up to what the
+ * device can comfortably hold.
  */
 function autoSlices() {
   const d = src.duration || 12;
-  if (S.waterfall) return Math.max(240, Math.min(3000, Math.ceil((d / S.windowSec) * S.ridges)));
+  if (isFall()) return Math.max(240, Math.min(MAX_SLICES, Math.ceil((d / S.windowSec) * S.ridges)));
   // One slice per drawn ridge: each ridge then shows the average of exactly its
   // own stretch of time. Analysing more slices than ridges only aliased.
   return Math.max(24, Math.round(S.ridges));
@@ -269,7 +280,7 @@ const pickKeys = (o, keys) => Object.fromEntries(keys.map((k) => [k, o[k]]));
 /** Seconds of audio the terrain shows at once. */
 function visibleSpan(settings = S) {
   if (!src.duration) return 0;
-  return settings.waterfall ? Math.min(settings.windowSec, src.duration) : src.duration;
+  return isFall(settings) ? Math.min(settings.windowSec, src.duration) : src.duration;
 }
 
 /**
@@ -341,6 +352,9 @@ function monoMix(buffer) {
 
 function adoptAudio(buffer, name) {
   stopPlayback();
+  player.offset = 0;
+  player.looped = false;
+  opened = 0;
   src.audioBuffer = buffer;
   src.duration = buffer.duration;
   if (name) src.name = name;
@@ -369,6 +383,7 @@ function loadDemo() {
   $('srcname').textContent = src.name;
   adoptAudio(samplesToBuffer(samples, sampleRate), src.name);
   showImageControls(false);
+  autoDisplay();
   applyFit();
   introPending = true;
   requestAnalysis();
@@ -390,6 +405,7 @@ async function loadAudioFile(file) {
     $('srcname').textContent = `${file.name} · ${fmtTime(buffer.duration)}`;
     adoptAudio(buffer, file.name);
     showImageControls(false);
+    autoDisplay();
     applyFit();
     syncInert();
     introPending = true;
@@ -439,6 +455,7 @@ async function loadImageFile(file) {
     S.depth = Math.min(26, Math.max(3, (S.width * width) / height));
     relief.setDims({ D: S.depth });
     showImageControls(true);
+    autoDisplay();
     updateTransportEnabled();
     refreshGui();
     introPending = true;
@@ -623,7 +640,7 @@ async function startLive(mode, deviceId) {
     live.onended = () => stopLive();
     releaseFit();
     allocLive();
-    syncInert();
+    syncDisplay();
     await populateDevices();
     showLiveControls(true);
   } catch (err) {
@@ -651,13 +668,13 @@ function stopLive() {
     dataDims = null;
     showEmpty(true);
     relief.setData(new Float32Array(4), 2, 2);
-    syncInert();
+    syncDisplay();
   }
 }
 
 /* ------------------------------------------------------------ playback -- */
 
-const player = { node: null, startedAt: 0, offset: 0, playing: false };
+const player = { node: null, startedAt: 0, offset: 0, playing: false, looped: false };
 
 function playerTime() {
   if (!src.audioBuffer) return 0;
@@ -678,6 +695,7 @@ function startPlayback() {
     player.node = null;
     player.playing = false;
     player.offset = 0;
+    player.looped = S.loop;
     if (S.loop) startPlayback();
     else $('play').classList.remove('playing');
   };
@@ -706,6 +724,7 @@ function togglePlay() {
 }
 
 function seek(t) {
+  player.looped = false;
   player.offset = Math.max(0, Math.min(src.duration, t));
   if (player.playing) { stopPlayback(); startPlayback(); }
 }
@@ -717,6 +736,27 @@ function syncLoop() {
 function updateTransportEnabled() {
   $('transport').classList.toggle('disabled', !src.audioBuffer);
   $('tdur').textContent = fmtTime(src.duration);
+}
+
+// Where the waterfall window sits. Before playback it rests on the opening
+// seconds, so there is something to look at; pressing play slides that back to
+// the start and the sound rolls in from the front edge.
+let opened = 0; // 0 resting on the opening, 1 following the playhead
+let lastTick = performance.now();
+const OPEN_MS = 650;
+const lessMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+function fallWindow(dataV, active) {
+  const now = performance.now();
+  const step = lessMotion.matches ? 1 : Math.min(100, now - lastTick) / OPEN_MS;
+  lastTick = now;
+  opened = active ? Math.min(1, opened + step) : Math.max(0, opened - step);
+  const span = Math.min(1, S.windowSec / src.duration);
+  const follow = dataV - span;
+  // Past the opening there is nothing to slide from, so go straight there.
+  if (follow >= 0) opened = active ? 1 : opened;
+  const e = opened * opened * (3 - 2 * opened);
+  return { start: follow * e, span };
 }
 
 let seeking = false;
@@ -745,15 +785,17 @@ relief.onFrame = () => {
     $('tcur').textContent = fmtTime(t);
   }
   const active = player.playing || t > 0.001;
-  const mode = S.playMode === 'off' ? 0 : S.playMode === 'reveal' ? 2 : 1;
+  const mode = S.display === 'reveal' ? 2 : S.marker ? 1 : 0;
 
-  if (S.waterfall) {
-    const span = Math.min(1, S.windowSec / src.duration);
-    const start = Math.max(0, Math.min(1 - span, dataV - span));
-    relief.setWindow(start, span);
+  if (isFall()) {
+    const { start, span } = fallWindow(dataV, active);
+    // once looped, the end of the track is still rolling away as it starts over
+    relief.setWindow(start, span, player.looped);
     // in waterfall the leading edge *is* the playhead, so no cursor is drawn
-    relief.setPlayhead(span > 0 ? (dataV - start) / span : 1, 0);
+    relief.setPlayhead(1, 0);
   } else {
+    lastTick = performance.now();
+    opened = active ? 1 : 0;
     relief.setWindow(0, 1);
     relief.setPlayhead(dataV, active ? mode : 0);
   }
@@ -813,13 +855,18 @@ const PREVIEW_MAX_SLICES = 512;
 
 const fromPixels = () => src.kind === 'image' && S.terrainFrom === 'Image pixels';
 
+/** The stretch of the track a what-if drawing should show, as start + span. */
+function previewWindow(s) {
+  if (src.kind === 'live' || !src.duration || !isFall(s)) return [0, 1];
+  const span = Math.min(1, s.windowSec / src.duration);
+  return [Math.max(0, Math.min(1 - span, playerTime() / src.duration - span)), span];
+}
+
 /** Why a setting changes nothing right now, or null when it does. */
 function inertReason(key) {
   if (S.mode === 'surface' && (key === 'skirt' || key === 'crestShade')) return 'No effect in Surface mode, which has no ribbons.';
   if (S.mode === 'lines' && SHADING_KEYS.includes(key)) return 'No effect in Lines mode, which draws no shading.';
   if (key === 'motionSpeed' && !S.autoMove) return 'Only used while Auto move is on.';
-  if (key === 'windowSec' && !S.waterfall && src.kind !== 'live') return 'Only used while Scroll with audio is on, or with live input.';
-  if (key === 'waterfall' && src.kind === 'live') return 'Live input always scrolls.';
   if (fromPixels()) {
     if (['range', 'tilt', 'quality'].includes(key)) return 'No effect on terrain built from image pixels.';
     if (PITCH_KEYS.includes(key)) return 'With image pixels this changes the sound, not the terrain.';
@@ -832,9 +879,17 @@ function syncInert() {
   gui?.controllersRecursive().forEach((c) => {
     c.enable(PITCH_KEYS.includes(c.property) || !inertReason(c.property));
   });
+  // The everyday settings that only belong to one mode are hidden instead, so
+  // the panel shows just what applies.
+  if (!playbackCtrls) return;
+  const live = src.kind === 'live';
+  playbackCtrls.windowSec.show(live || isFall());
+  playbackCtrls.marker.show(!live && S.display === 'whole');
+  playbackCtrls.motionSpeed.show(S.autoMove);
 }
 
 function canPreview(key) {
+  if (key === 'windowSec') return !!dataDims && src.duration > 0 && isFall();
   if (!src.kind) return true;
   if (!dataDims) return false;
   // live input is shaped as it arrives and then forgotten, so it cannot be redone
@@ -860,16 +915,17 @@ function whatIfHeights(s, changed) {
     return call({ type: 'preview', specimen: true, analysis: analysisParams(s, Math.max(24, Math.round(s.ridges))), shape });
   }
   if (src.kind === 'live') return null;
+  const win = previewWindow(s);
   if (fromPixels()) {
     if (changed === 'cols' || changed === 'invert') {
       const values = imageLevels(src.bitmap, dataDims.slices, s.cols, s.invert);
       return call({ type: 'preview', levels: { values, slices: dataDims.slices, cols: s.cols }, shape }, [values.buffer]);
     }
   } else if (ANALYSIS_KEYS.includes(changed)) {
-    const slices = Math.min(dataDims.slices, PREVIEW_MAX_SLICES);
-    return call({ type: 'preview', analysis: analysisParams(s, slices), shape });
+    const slices = Math.min(Math.max(24, Math.round(s.ridges)), PREVIEW_MAX_SLICES);
+    return call({ type: 'preview', win, analysis: analysisParams(s, slices), shape });
   }
-  if (SHAPE_KEYS.includes(changed)) return call({ type: 'preview', shape });
+  if (SHAPE_KEYS.includes(changed)) return call({ type: 'preview', win, shape });
   return null;
 }
 
@@ -882,6 +938,8 @@ async function renderWhatIf(canvas, key, value, spec) {
     return relief.snapshot(canvas, {
       uniforms: lookUniforms(s),
       heights: r && { data: r.heights, slices: r.slices, cols: r.cols },
+      // heights made for the drawing already cover just the stretch it shows
+      window: r && !r.whole ? [0, 1] : previewWindow(s),
       mode: s.mode,
       ridges: s.ridges,
       dims: { W: s.width, H: s.height, D: s.depth },
@@ -904,8 +962,41 @@ let imgControllers = [];
 let stopCtrl = null;
 let deviceCtrl = null;
 let presetCtrl = null;
+let playbackCtrls = null;
+let liveFolder = null;
+let imageFolder = null;
+
+/** Pick how the track is laid out over time. */
+function setDisplay(mode, picked = true) {
+  if (picked) displayPicked = true;
+  if (S.display === mode) { syncDisplay(); return; }
+  const wasFall = isFall();
+  S.display = mode;
+  syncDisplay();
+  if (wasFall === isFall()) return;
+  if (!src.kind) return;
+  applyFit(); // a few seconds and a whole song want different framing
+  rebuildTerrain();
+}
+
+/** Audio opens as a waterfall and images whole, unless you have picked one. */
+function autoDisplay() {
+  if (!displayPicked) S.display = src.kind === 'image' ? 'whole' : DEFAULTS.display;
+  syncDisplay();
+}
+
+function syncDisplay() {
+  const live = src.kind === 'live';
+  document.querySelectorAll('#display button').forEach((b) => {
+    const mode = b.dataset.display;
+    b.setAttribute('aria-pressed', String(live ? mode === 'waterfall' : mode === S.display));
+    b.disabled = live && mode !== 'waterfall'; // live sound has no whole track to show
+  });
+  syncInert();
+}
 
 function showLiveControls(show) {
+  if (show) liveFolder?.open();
   [stopCtrl, deviceCtrl].forEach((c) => c && (show ? c.show() : c.hide()));
 }
 
@@ -951,53 +1042,55 @@ function onGuiChange(e) {
   explain?.changed(e.controller);
 }
 function showImageControls(show) {
+  imageFolder?.show(show);
   imgControllers.forEach((c) => (show ? c.show() : c.hide()));
 }
 
 /** Ridge count and window size feed autoSlices(), so they can need a re-analysis. */
 function maybeReanalyze() {
   if (src.kind === 'live') { resetLive(); return; }
-  if (S.waterfall) rebuildTerrain();
+  if (isFall()) rebuildTerrain();
 }
 
 function buildGui() {
   gui = new GUI({ container: $('panel'), title: 'Controls' });
 
-  const fSrc = gui.addFolder('Source');
-  fSrc.add({ open: () => { stopLive(); $('file').click(); } }, 'open').name('Open audio / image…');
-  fSrc.add({ mic: () => startLive('device') }, 'mic').name('Live: microphone / input');
-  fSrc.add({ share: () => startLive('share') }, 'share').name('Live: share tab / system');
-  deviceCtrl = fSrc.add(S, 'liveDevice', { 'System default': '' }).name('Input device');
-  stopCtrl = fSrc.add({ stop: stopLive }, 'stop').name('Stop live input');
-  showLiveControls(false);
+  // Only there while an image is loaded.
+  imageFolder = gui.addFolder('Image');
   imgControllers = [
-    fSrc.add(S, 'invert').name('Invert image').onChange(invertChanged),
-    fSrc.add(S, 'terrainFrom', ['Image pixels', 'Synthesized audio']).name('Terrain from').onChange(() => { rebuildTerrain(); syncInert(); }),
-    fSrc.add(S, 'synthDuration', 2, 60, 0.5).name('Audio length (s)').onFinishChange(synthesize),
-    fSrc.add({ d: downloadWav }, 'd').name('Download WAV'),
+    imageFolder.add(S, 'terrainFrom', ['Image pixels', 'Synthesized audio']).name('Terrain from').onChange(() => { rebuildTerrain(); syncInert(); }),
+    imageFolder.add(S, 'invert').name('Invert image').onChange(invertChanged),
+    imageFolder.add(S, 'synthDuration', 2, 60, 0.5).name('Audio length (s)').onFinishChange(synthesize),
+    imageFolder.add({ d: downloadWav }, 'd').name('Download WAV'),
   ];
-  showImageControls(false);
 
   const fLook = gui.addFolder('Look');
   presetCtrl = fLook.add(S, 'preset', Object.keys(PRESETS)).name('Preset').onChange(applyPreset);
   fLook.add(S, 'mode', { Ridges: 'ridges', Lines: 'lines', Surface: 'surface' }).name('Render mode').onChange(applyLook);
-  fLook.add(S, 'ridges', 24, 600, 1).name('Ridge count').onChange(() => { own('ridges'); applyLook(); }).onFinishChange(maybeReanalyze);
-  fLook.add(S, 'skirt', 0, 1.2, 0.01).name('Ridge depth').onChange(applyLook);
   fLook.add(S, 'height', 0.2, 9, 0.05).name('Height').onChange(applyLook);
   fLook.add(S, 'smooth', 0, 8, 0.1).name('Smoothing').onChange(applyShape);
+  fLook.add(S, 'ridges', 24, 600, 1).name('Ridge count').onChange(() => { own('ridges'); applyLook(); }).onFinishChange(maybeReanalyze);
   fLook.add(S, 'range', 20, 120, 1).name('Quiet detail (dB)').onChange(applyShape);
   fLook.add(S, 'gamma', 0.3, 3, 0.01).name('Contrast').onChange(applyShape);
 
-  const fFall = gui.addFolder('Waterfall');
-  fFall.add(S, 'waterfall').name('Scroll with audio').onChange(() => { applyFit(); rebuildTerrain(); });
-  fFall.add(S, 'windowSec', 0.5, 30, 0.5).name('Window (s)').onFinishChange(() => { if (S.waterfall) applyFit(); maybeReanalyze(); });
-
-  const fCam = gui.addFolder('Camera');
+  const fCam = gui.addFolder('Time & camera');
+  const windowCtrl = fCam.add(S, 'windowSec', 0.5, 30, 0.5).name('Seconds on screen')
+    .onFinishChange(() => { if (isFall()) applyFit(); maybeReanalyze(); });
+  const markerCtrl = fCam.add(S, 'marker').name('Playhead marker');
   fCam.add(S, 'view', {
     Reference: 'reference', Timeline: 'timeline', Front: 'front', Side: 'side', 'Low angle': 'low', 'Top down': 'top',
   }).name('View').onChange((v) => { own('view'); relief.setView(v); });
   fCam.add(S, 'autoMove').name('Auto move').onChange((v) => relief.setAutoMove(v, S.motionSpeed));
-  fCam.add(S, 'motionSpeed', 0.25, 3, 0.05).name('Motion speed').onChange((v) => relief.setAutoMove(S.autoMove, v));
+  const speedCtrl = fCam.add(S, 'motionSpeed', 0.25, 3, 0.05).name('Motion speed').onChange((v) => relief.setAutoMove(S.autoMove, v));
+  playbackCtrls = { windowSec: windowCtrl, marker: markerCtrl, motionSpeed: speedCtrl };
+
+  liveFolder = gui.addFolder('Live input');
+  liveFolder.add({ mic: () => startLive('device') }, 'mic').name('Use a microphone or input');
+  liveFolder.add({ share: () => startLive('share') }, 'share').name('Share a tab or system sound');
+  deviceCtrl = liveFolder.add(S, 'liveDevice', { 'System default': '' }).name('Input device');
+  stopCtrl = liveFolder.add({ stop: stopLive }, 'stop').name('Stop live input');
+  showLiveControls(false);
+  liveFolder.close();
 
   const fAdv = gui.addFolder('Advanced');
 
@@ -1013,6 +1106,7 @@ function buildGui() {
   fShape.add(S, 'cut', 0, 0.6, 0.005).name('Noise cut').onChange(applyShape);
   fShape.add(S, 'width', 3, 24, 0.1).name('Width').onChange(applyLook).onFinishChange(() => relief.reframe());
   fShape.add(S, 'depth', 2, 40, 0.1).name('Depth').onChange(() => { own('depth'); applyLook(); }).onFinishChange(() => relief.reframe());
+  fShape.add(S, 'skirt', 0, 1.2, 0.01).name('Ridge depth').onChange(applyLook);
   fShape.add(S, 'reverse').name('Reverse time').onChange(applyLook);
 
   const fCol = fAdv.addFolder('Colour & light');
@@ -1033,7 +1127,8 @@ function buildGui() {
   fCol.add(S, 'grain').name('Paper grain').onChange(applyLook);
   fCol.add(S, 'renderScale', 0.5, 2, 0.25).name('Render quality').onChange((v) => relief.setRenderScale(v));
 
-  const fSyn = fAdv.addFolder('Image synthesis');
+  const fSyn = imageFolder.addFolder('Sound');
+  showImageControls(false);
   fSyn.add(S, 'synthRange', 20, 90, 1).name('Synth dynamics (dB)').onFinishChange(synthesize);
   fSyn.add(S, 'synthRows', 128, 1024, 32).name('Synth partials').onFinishChange(synthesize);
   fSyn.add({ s: synthesize }, 's').name('Re-synthesize audio');
@@ -1060,7 +1155,13 @@ $('empty-open').addEventListener('click', () => $('file').click());
 $('play').addEventListener('click', togglePlay);
 $('btn-reset').addEventListener('click', resetSettings);
 $('btn-present').addEventListener('click', enterPresentation);
-$('pmode').addEventListener('change', (e) => { S.playMode = e.target.value; });
+document.querySelectorAll('#display button').forEach((b) => {
+  b.addEventListener('click', () => setDisplay(b.dataset.display));
+});
+$('empty-mic').addEventListener('click', () => startLive('device'));
+$('empty-share').addEventListener('click', () => startLive('share'));
+// phones cannot share a tab's sound
+$('empty-share-wrap').hidden = !navigator.mediaDevices?.getDisplayMedia;
 $('loop').addEventListener('click', () => { S.loop = !S.loop; syncLoop(); });
 $('seek').addEventListener('pointerdown', () => { seeking = true; });
 $('seek').addEventListener('pointerup', () => { seeking = false; });
@@ -1117,21 +1218,21 @@ window.addEventListener('keyup', (e) => {
 // A reset is to how it looks, not what it is showing, so these stay put.
 const SOURCE_KEYS = ['liveDevice', 'terrainFrom', 'synthDuration', 'synthRange', 'synthRows'];
 // Changing any of these means the terrain has to be re-derived, not just reshaped.
-const REBUILD_KEYS = ['quality', 'cols', 'fmin', 'fmax', 'scale', 'waterfall', 'windowSec', 'ridges', 'invert'];
+const REBUILD_KEYS = ['quality', 'cols', 'fmin', 'fmax', 'scale', 'windowSec', 'ridges', 'invert'];
 
 let undoSnapshot = null;
 let noticeTimer = 0;
 
 function applySettings(next) {
-  const rebuild = REBUILD_KEYS.some((k) => S[k] !== next[k]);
+  const rebuild = REBUILD_KEYS.some((k) => S[k] !== next[k]) || isFall() !== isFall(next);
   const resynth = src.kind === 'image' && ['invert', ...PITCH_KEYS].some((k) => S[k] !== next[k]);
   Object.assign(S, next);
   applyLook();
   relief.setRenderScale(S.renderScale);
   relief.setAutoMove(S.autoMove, S.motionSpeed);
-  $('pmode').value = S.playMode;
   syncLoop();
   refreshGui();
+  syncDisplay();
   if (rebuild) rebuildTerrain();
   else applyShape();
   if (resynth) synthesize();
@@ -1141,11 +1242,14 @@ function resetSettings() {
   undoSnapshot = {
     fit: fit && { source: fit.source, base: { ...fit.base }, owned: [...fit.owned] },
     settings: structuredClone(S),
+    displayPicked,
     cam: relief.camera.position.clone(),
     target: relief.controls.target.clone(),
   };
   const next = structuredClone(DEFAULTS);
   for (const k of SOURCE_KEYS) next[k] = S[k];
+  displayPicked = false;
+  if (src.kind === 'image') next.display = 'whole';
   // an image keeps its own proportions rather than the default depth
   fit = null;
   if (src.kind === 'image' && src.bitmap) {
@@ -1164,6 +1268,7 @@ function resetSettings() {
 function undoReset() {
   if (!undoSnapshot) return;
   const { settings, cam, target, fit: savedFit } = undoSnapshot;
+  displayPicked = undoSnapshot.displayPicked;
   undoSnapshot = null;
   fit = savedFit && { source: savedFit.source, base: savedFit.base, owned: new Set(savedFit.owned) };
   applySettings(settings);
@@ -1270,7 +1375,7 @@ wipeLink(document.querySelector('.brand'));
 buildGui();
 explain = initExplain({ gui, panel: $('panel'), card: $('explain'), hint: $('hint'), inert: inertReason, canPreview, render: renderWhatIf });
 applyLook();
-syncInert();
+syncDisplay();
 syncLoop();
 updateTransportEnabled();
 showEmpty(true);
@@ -1284,6 +1389,7 @@ window.__app = {
   requestAnalysis,
   seek,
   autoSlices,
+  setDisplay,
   resetSettings,
   applyFit,
   fitFor,

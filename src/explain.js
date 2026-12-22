@@ -1,8 +1,7 @@
 // Plain-language help for the control panel. Every control gets a sentence. The
 // ones that change the picture also get a card of what-if renders, drawn by the
 // real renderer from the real data, so a thumbnail cannot disagree with what the
-// setting does. Where the control is a choice rather than a slider, each render
-// is a button that makes that choice.
+// setting does. Each picture is a button that sets the control to what it shows.
 
 const MARK = '#ff2bd6';
 
@@ -14,7 +13,6 @@ const MARK = '#ff2bd6';
 // preview means the sentence goes to the hint line instead.
 export const EXPLAIN = {
   // source
-  open: { text: 'Load an audio file to turn into terrain, or an image to turn into both terrain and sound.' },
   mic: { text: 'Draw the terrain live from a microphone or audio input. New sound arrives at one edge and older sound rolls away.' },
   share: { text: 'Draw the terrain live from a browser tab or system audio that you choose to share.' },
   liveDevice: { text: 'Which microphone or input the live terrain listens to.' },
@@ -34,9 +32,9 @@ export const EXPLAIN = {
   range: { text: 'How far below the loudest sound the floor sits. Low shows only the loudest peaks, high lifts quiet detail out of the floor.', preview: 'ends', unit: ' dB' },
   gamma: { text: 'Bends the height curve. Low lifts quiet sounds toward the peaks, high sinks them so only the loudest stand out.', preview: 'ends' },
 
-  // waterfall
-  waterfall: { text: 'Shows a moving window of the audio that scrolls as it plays, instead of the whole file at once.' },
-  windowSec: { text: 'How many seconds of sound are visible at once while scrolling.' },
+  // time
+  windowSec: { text: 'How many seconds of sound the waterfall holds at once. Fewer moves faster and shows more detail.', preview: 'ends', ends: [2, 15], unit: ' s' },
+  marker: { text: 'The line that shows which moment is playing.' },
 
   // camera
   view: { text: 'Jumps the camera to a set angle. Timeline lays time out left to right, which suits whole songs.', preview: 'options', reframe: true },
@@ -81,7 +79,7 @@ export const EXPLAIN = {
   s: { text: 'Rebuild the sound from the image with the current settings.' },
 };
 
-const CARD_INNER = 312;
+const CARD_INNER = 372; // the card's width in style.css, less its padding
 const GAP = 6;
 const fmt = (v) => String(+Number(v).toFixed(2));
 
@@ -97,7 +95,7 @@ export function initExplain({ gui, panel, card, hint, inert, canPreview, render 
   const elThumbs = card.querySelector('.ex-thumbs');
   const elText = card.querySelector('.ex-text');
   let current = null;
-  let picking = false; // the card's thumbnails are buttons for the control's choices
+  let picking = false; // the card's thumbnails are buttons that set the control
   let cells = [];
   let drawTimer = 0;
   let hideTimer = 0;
@@ -114,7 +112,9 @@ export function initExplain({ gui, panel, card, hint, inert, canPreview, render 
     if (spec.preview === 'options') return c._values.map((value, i) => ({ value, label: String(c._names[i]) }));
     if (spec.preview === 'toggle') return [{ value: false, label: 'Off' }, { value: true, label: 'On' }];
     if (spec.preview === 'mark') return [{ value: MARK, label: spec.caption || 'In pink: everything this colour paints' }];
-    return (spec.ends || [c._min, c._max]).map((value) => ({ value, label: fmt(value) + (spec.unit || '') }));
+    // The setting as it stands goes in too, so trying an extreme can be undone.
+    const values = [...new Set([...(spec.ends || [c._min, c._max]), c.getValue()])].sort((a, b) => a - b);
+    return values.map((value) => ({ value, label: fmt(value) + (spec.unit || '') }));
   }
 
   function markCurrent() {
@@ -133,7 +133,14 @@ export function initExplain({ gui, panel, card, hint, inert, canPreview, render 
     card.style.top = `${Math.max(56, Math.min(row.top - 8, window.innerHeight - card.offsetHeight - 12))}px`;
   }
 
+  /** Light up the row the card belongs to, so it is clear what it is about. */
+  function mark(c) {
+    current?.domElement.classList.remove('ex-row');
+    c?.domElement.classList.add('ex-row');
+  }
+
   function hide() {
+    mark(null);
     current = null;
     run++;
     clearTimeout(drawTimer);
@@ -147,6 +154,7 @@ export function initExplain({ gui, panel, card, hint, inert, canPreview, render 
     const key = c.property;
     const spec = EXPLAIN[key];
     if (!spec) { hide(); return; }
+    mark(c);
     current = c;
     clearTimeout(drawTimer);
     const id = ++run;
@@ -160,12 +168,12 @@ export function initExplain({ gui, panel, card, hint, inert, canPreview, render 
     }
 
     setHint(null);
-    picking = spec.preview === 'options' || spec.preview === 'toggle';
+    picking = spec.preview !== 'mark';
     card.classList.toggle('pick', picking);
     elTitle.textContent = c._name;
     elText.textContent = spec.text;
     const n = list.length;
-    const perRow = Math.min(n, 3);
+    const perRow = n === 4 ? 2 : Math.min(n, 3);
     const cw = Math.floor((CARD_INNER - GAP * (perRow - 1)) / perRow);
     const ch = Math.round(cw / (n === 1 ? 2 : 1.6));
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -176,7 +184,10 @@ export function initExplain({ gui, panel, card, hint, inert, canPreview, render 
       el.className = 'ex-cell';
       if (picking) {
         el.type = 'button';
-        el.addEventListener('click', () => c.setValue(value));
+        el.addEventListener('click', () => {
+          c.setValue(value);
+          c._callOnFinishChange(); // some settings only take effect once let go
+        });
       }
       const canvas = document.createElement('canvas');
       canvas.width = Math.round(cw * dpr);
@@ -204,15 +215,50 @@ export function initExplain({ gui, panel, card, hint, inert, canPreview, render 
     }, 140);
   }
 
-  // long enough to cross the gap from a row to the card's buttons
-  const hideSoon = () => { clearTimeout(hideTimer); hideTimer = setTimeout(hide, 220); };
+  const hideSoon = () => { clearTimeout(hideTimer); hideTimer = setTimeout(hide, 450); };
   const stay = () => clearTimeout(hideTimer);
   const over = () => panel.matches(':hover') || card.matches(':hover');
   const inside = (el) => el instanceof Node && (panel.contains(el) || card.contains(el));
 
+  // Reaching a picture from its row usually means cutting diagonally across the
+  // rows in between. While the pointer is heading for the card, those rows leave
+  // it alone; one only takes over once the pointer settles on it.
+  const SETTLE_MS = 260;
+  let trail = []; // where the pointer was over the last moment
+  let settleTimer = 0;
+
+  function headingForCard() {
+    if (card.hidden || !card.classList.contains('pick') || trail.length < 2) return false;
+    const from = trail[0];
+    const to = trail[trail.length - 1];
+    const dx = from.x - to.x; // the card is always to the left
+    if (dx < 3) return false;
+    const box = card.getBoundingClientRect();
+    const dist = Math.max(0, from.x - box.right);
+    const landing = from.y + ((to.y - from.y) / dx) * dist;
+    // near enough to straight up or down is skimming the panel, not aiming
+    return Math.abs(to.y - from.y) < dx * 4 && landing > box.top - 30 && landing < box.bottom + 30;
+  }
+
+  function considerRow(c) {
+    clearTimeout(settleTimer);
+    if (!c || c === current) return;
+    if (!headingForCard()) { show(c); return; }
+    settleTimer = setTimeout(() => {
+      if (c.domElement.matches(':hover')) show(c);
+    }, SETTLE_MS);
+  }
+
+  panel.addEventListener('pointermove', (e) => {
+    const now = performance.now();
+    // the last point stays however old it is: a flick from rest starts there
+    trail = trail.filter((p, i) => now - p.t < 120 || i === trail.length - 1);
+    trail.push({ x: e.clientX, y: e.clientY, t: now });
+    if (e.pointerType !== 'mouse' || e.buttons) return;
+    considerRow(controllerAt(e.target));
+  });
   panel.addEventListener('pointerover', (e) => {
-    const c = controllerAt(e.target);
-    if (c) show(c);
+    if (e.pointerType !== 'mouse') show(controllerAt(e.target) || current);
   });
   panel.addEventListener('focusin', (e) => {
     const c = controllerAt(e.target);
@@ -226,7 +272,7 @@ export function initExplain({ gui, panel, card, hint, inert, canPreview, render 
   panel.addEventListener('focusout', () => {
     if (!over()) hideSoon();
   });
-  card.addEventListener('pointerenter', stay);
+  card.addEventListener('pointerenter', () => { clearTimeout(settleTimer); stay(); });
   card.addEventListener('focusin', stay);
   card.addEventListener('pointerleave', (e) => {
     if (e.pointerType !== 'touch') hideSoon();
