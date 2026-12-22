@@ -1,6 +1,6 @@
 import GUI from 'lil-gui';
 import { Relief } from './relief.js';
-import { PRESETS, DEFAULT_STOPS, lookUniforms } from './presets.js';
+import { PRESETS, PALETTES, TOUR, BACKDROPS, DEFAULT_STOPS, lookUniforms, shownLook, tourAt } from './presets.js';
 import { makeDemo } from './demo.js';
 import { imageLevels, imagePixels } from './shape.js';
 import { encodeWav } from './wav.js';
@@ -13,6 +13,8 @@ import { initExplain } from './explain.js';
 wipeIn();
 
 /* --------------------------------------------------------------- state -- */
+
+const SMALL_SCREEN = window.matchMedia('(max-width: 640px)').matches;
 
 const S = {
   // analysis — time resolution is chosen automatically from the source
@@ -29,22 +31,31 @@ const S = {
   smooth: 2,
   // geometry
   ridges: 260,
-  height: 3.4,
-  width: 10,
-  depth: 6,
+  height: 3.6,
+  width: 22,
+  depth: 19,
+  edge: 0.12, // share of the width each side takes to come down
   reverse: false,
-  // playback: how the audio is laid out over time (see DISPLAYS)
+  // playback: how the audio is laid out over time: waterfall, reveal or whole
   display: 'waterfall',
-  windowSec: 6, // seconds on screen in the waterfall
+  windowSec: 8, // seconds on screen in the waterfall
   marker: true, // the line marking the current moment on the whole track
   loop: true,
   // look — seeded from the default preset so the two can't drift apart
-  preset: 'Blueprint',
-  ...PRESETS['Blueprint'],
   stops: DEFAULT_STOPS.slice(),
+  motion: false,
+  palette: 'Sunset',
+  backdrop: 'sky',
+  loopSec: 16,
+  spread: 0.45,
+  preset: 'Sunset Blocks',
+  ...PRESETS['Sunset Blocks'],
   shadowLen: 1.4,
   shadowSteps: 8,
   renderScale: 1,
+  // blocks
+  blockCols: SMALL_SCREEN ? 64 : 120,
+  gap: 0.18,
   autoMove: false,
   motionSpeed: 1,
   view: 'reference',
@@ -58,7 +69,9 @@ const S = {
   synthRows: 512,
 };
 
-const DISPLAYS = ['waterfall', 'reveal', 'whole'];
+const RENDER_MODES = { Surface: 'surface', Blocks: 'blocks', Ridges: 'ridges', Lines: 'lines' };
+const blockUniforms = (s) => ({ uGCols: s.blockCols, uGap: s.gap });
+
 const isFall = (s = S) => s.display === 'waterfall';
 // Until you pick a display yourself, audio gets the waterfall and an image is
 // shown whole, since a picture cut into strips is no longer the picture.
@@ -148,9 +161,10 @@ const MAX_SLICES = Math.min(
  * fraction of the file at a time and needs proportionally more, up to what the
  * device can comfortably hold.
  */
+const fallSlices = () => Math.max(240, Math.min(MAX_SLICES, Math.ceil(((src.duration || 12) / S.windowSec) * S.ridges)));
+
 function autoSlices() {
-  const d = src.duration || 12;
-  if (isFall()) return Math.max(240, Math.min(MAX_SLICES, Math.ceil((d / S.windowSec) * S.ridges)));
+  if (isFall()) return fallSlices();
   // One slice per drawn ridge: each ridge then shows the average of exactly its
   // own stretch of time. Analysing more slices than ridges only aliased.
   return Math.max(24, Math.round(S.ridges));
@@ -174,12 +188,10 @@ async function requestAnalysis() {
   setBusy(true, 'Analysing…');
   try {
     const r = await call(
-      { type: 'analyze', params: analysisParams(S, autoSlices()) },
+      // always fine enough for the waterfall, so changing display needs no second one
+      { type: 'analyze', params: { ...analysisParams(S, autoSlices()), fine: fallSlices() } },
       [],
-      (v, m) => {
-        setProgress(v);
-        if (m.size) $('loading').querySelector('.lbl').textContent = `Analysing · ${m.size}-point FFT`;
-      }
+      setProgress
     );
     if (gen !== srcGen) return; // the source changed while this ran
     dataDims = { slices: r.slices, cols: r.cols };
@@ -262,6 +274,39 @@ async function applyShape() {
   }
 }
 
+// A long waterfall takes a third of a second to reshape, which makes a slider
+// feel stuck. So while one is being dragged only the stretch on screen is redone,
+// and the rest follows once it settles.
+const PART_MIN_SLICES = 700;
+let parting = false;
+let partQueued = false;
+let settleTimer = 0;
+
+async function reshape() {
+  const tex = relief.tex?.image;
+  if (!isFall() || !src.audioBuffer || !dataDims || dataDims.slices < PART_MIN_SLICES || tex?.height !== dataDims.slices) {
+    applyShape();
+    return;
+  }
+  clearTimeout(settleTimer);
+  if (parting) { partQueued = true; return; }
+  parting = true;
+  try {
+    const { uWinStart, uWinSpan } = relief.uniforms;
+    const from = Math.max(0, uWinStart.value);
+    // a little beyond the window, for what scrolls in before the rest is ready
+    const r = await call({ type: 'shape', params: shapeParams(S), part: [from, uWinStart.value + uWinSpan.value * 1.4] });
+    const now = relief.tex.image;
+    if (src.kind !== 'live' && now.height === r.slices && now.width === r.cols) relief.patchData(r.heights, r.from);
+  } catch (err) {
+    toast(`Shaping failed: ${err.message}`);
+  } finally {
+    parting = false;
+    if (partQueued) { partQueued = false; reshape(); }
+    else settleTimer = setTimeout(applyShape, 220);
+  }
+}
+
 /* ------------------------------------------------------------- auto-fit -- */
 
 // The settings the auto-fit may change. Everything else stays as you set it.
@@ -294,7 +339,7 @@ function fitFor(span, base) {
   const r = Math.max(1, span / 20);
   return {
     ridges: Math.round(Math.min(600, base.ridges * Math.pow(r, 0.22))),
-    depth: +Math.min(30, base.depth * Math.pow(r, 0.55)).toFixed(1),
+    depth: +Math.min(48, base.depth * Math.pow(r, 0.55)).toFixed(1),
     view: span > 45 ? 'timeline' : base.view,
   };
 }
@@ -353,12 +398,15 @@ function monoMix(buffer) {
 function adoptAudio(buffer, name) {
   stopPlayback();
   player.offset = 0;
-  player.looped = false;
+  player.laps = 0;
   opened = 0;
   src.audioBuffer = buffer;
   src.duration = buffer.duration;
   if (name) src.name = name;
   const mono = monoMix(buffer);
+  // an image's sound is its whole width, dark margins and all
+  loopSpan = src.kind === 'image' ? [0, buffer.duration] : audibleSpan(mono, buffer.sampleRate);
+  relief.uniforms.uLoop.value.set(loopSpan[0] / buffer.duration, loopSpan[1] / buffer.duration);
   worker.postMessage({ type: 'setAudio', samples: mono, sampleRate: buffer.sampleRate }, [mono.buffer]);
   updateTransportEnabled();
 }
@@ -452,8 +500,9 @@ async function loadImageFile(file) {
     $('srcname').textContent = `${file.name} · ${width}×${height}`;
     // keep the picture's proportions: image height -> frequency (width), image width -> time (depth)
     src.aspect = width / height; // of the file itself, before any downscaling
-    S.depth = Math.min(26, Math.max(3, (S.width * width) / height));
+    S.depth = Math.min(60, Math.max(3, (S.width * width) / height));
     relief.setDims({ D: S.depth });
+    relief.reframe(false);
     showImageControls(true);
     autoDisplay();
     updateTransportEnabled();
@@ -536,6 +585,7 @@ let liveSm = null;     // time-smoothed column, dB
 let liveTmp = null;
 let liveOct = null;    // log2(f / 1000) per column, for tilt
 let liveTop = -40;     // running reference level (auto-gain)
+let liveTurn = 0;      // how far round the palette the live color has gone
 let liveAccum = 0;
 let liveLast = 0;
 
@@ -607,6 +657,7 @@ function pushLiveColumn() {
   const g = Math.max(0.05, S.gamma);
 
   liveRing.copyWithin(0, cols); // drop the oldest row
+  relief.uniforms.uPhase.value += 1 / slices; // the cells ride along with it
   const base = (slices - 1) * cols;
   if (silent) liveRing.fill(0, base, base + cols);
   else for (let c = 0; c < cols; c++) {
@@ -616,6 +667,7 @@ function pushLiveColumn() {
     liveRing[base + c] = Math.pow(h, g);
   }
   relief.setData(liveRing, slices, cols);
+  liveTurn = (liveTurn + S.windowSec / slices / S.loopSec) % 1;
 }
 
 async function startLive(mode, deviceId) {
@@ -674,47 +726,113 @@ function stopLive() {
 
 /* ------------------------------------------------------------ playback -- */
 
-const player = { node: null, startedAt: 0, offset: 0, playing: false, looped: false };
+const player = { node: null, startedAt: 0, offset: 0, playing: false, laps: 0, base: 0 };
 
-function playerTime() {
-  if (!src.audioBuffer) return 0;
-  const t = player.playing ? ensureCtx().currentTime - player.startedAt : player.offset;
-  return Math.min(src.duration, Math.max(0, t));
+// Most songs end on a few seconds of silence and many open on some. Played on
+// repeat that empties the terrain, so a loop runs from the first sound to the
+// last. The first time through still starts at the very beginning.
+let loopSpan = [0, 1]; // seconds
+const QUIET = 0.004; // share of the peak, about -48 dB
+
+function audibleSpan(samples, rate) {
+  const step = Math.max(1, Math.round(rate * 0.02));
+  const n = Math.ceil(samples.length / step);
+  const peaks = new Float32Array(n);
+  let top = 0;
+  for (let b = 0; b < n; b++) {
+    let m = 0;
+    for (let i = b * step, e = Math.min(samples.length, i + step); i < e; i++) m = Math.max(m, Math.abs(samples[i]));
+    peaks[b] = m;
+    if (m > top) top = m;
+  }
+  const secs = samples.length / rate;
+  let a = 0;
+  let z = n - 1;
+  while (a < n && peaks[a] <= top * QUIET) a++;
+  while (z > a && peaks[z] <= top * QUIET) z--;
+  const from = Math.max(0, (a * step) / rate - 0.05);
+  const to = Math.min(secs, ((z + 1) * step) / rate + 0.2);
+  return to - from > 0.5 ? [from, to] : [0, secs];
 }
+
+// The audio clock only moves on every few milliseconds, in uneven steps, which
+// shows as a judder in something that scrolls. The picture runs on the screen's
+// clock instead and is held to the audio's.
+const clock = { at: 0, t: 0 };
+
+function audioNow() {
+  const real = actx.currentTime;
+  const now = performance.now() / 1000;
+  const guess = clock.t + (now - clock.at);
+  const off = real - guess;
+  clock.t = actx.state !== 'running' || Math.abs(off) > 0.08 ? real : Math.max(clock.t, guess + off * 0.08);
+  clock.at = now;
+  return clock.t;
+}
+
+/** Where playback is, and how many times it has started over. */
+function playerAt() {
+  if (!src.audioBuffer) return { t: 0, laps: 0 };
+  if (!player.playing) return { t: player.offset, laps: player.laps };
+  const t = Math.max(0, player.base + audioNow() - player.startedAt);
+  const [from, to] = loopSpan;
+  if (!S.loop || t < to) return { t: Math.min(src.duration, t), laps: player.laps };
+  const past = t - to;
+  return { t: from + (past % (to - from)), laps: player.laps + 1 + Math.floor(past / (to - from)) };
+}
+const playerTime = () => playerAt().t;
 
 function startPlayback() {
   if (!src.audioBuffer) return;
   const ctx = ensureCtx();
   ctx.resume();
-  if (player.offset >= src.duration - 0.01) player.offset = 0;
+  if (S.loop && player.offset >= loopSpan[1] - 0.01) player.offset = loopSpan[0];
+  else if (player.offset >= src.duration - 0.01) player.offset = 0;
   const node = ctx.createBufferSource();
   node.buffer = src.audioBuffer;
+  // The audio engine does the looping, so there is no gap and nothing to restart.
+  [node.loopStart, node.loopEnd] = loopSpan;
+  node.loop = S.loop;
   node.connect(ctx.destination);
   node.onended = () => {
     if (player.node !== node) return;
     player.node = null;
     player.playing = false;
     player.offset = 0;
-    player.looped = S.loop;
-    if (S.loop) startPlayback();
-    else $('play').classList.remove('playing');
+    player.laps = 0;
+    $('play').classList.remove('playing');
   };
-  node.start(0, player.offset);
+  player.base = player.offset;
+  player.startedAt = ctx.currentTime;
+  node.start(player.startedAt, player.offset);
   player.node = node;
-  player.startedAt = ctx.currentTime - player.offset;
   player.playing = true;
   $('play').classList.add('playing');
 }
 
 function stopPlayback() {
+  if (player.playing) {
+    const { t, laps } = playerAt();
+    player.offset = t;
+    player.laps = laps;
+  }
   if (player.node) {
     player.node.onended = null;
     try { player.node.stop(); } catch { /* already stopped */ }
     player.node = null;
   }
-  if (player.playing) player.offset = playerTime();
   player.playing = false;
   $('play').classList.remove('playing');
+}
+
+function setLoop(on) {
+  if (S.loop === on) return;
+  // read off the position before the rule for finding it changes
+  const was = player.playing;
+  if (was) stopPlayback();
+  S.loop = on;
+  if (was) startPlayback();
+  syncLoop();
 }
 
 function togglePlay() {
@@ -724,9 +842,11 @@ function togglePlay() {
 }
 
 function seek(t) {
-  player.looped = false;
+  const was = player.playing;
+  if (was) stopPlayback();
+  player.laps = 0;
   player.offset = Math.max(0, Math.min(src.duration, t));
-  if (player.playing) { stopPlayback(); startPlayback(); }
+  if (was) startPlayback();
 }
 
 function syncLoop() {
@@ -741,6 +861,10 @@ function updateTransportEnabled() {
 // Where the waterfall window sits. Before playback it rests on the opening
 // seconds, so there is something to look at; pressing play slides that back to
 // the start and the sound rolls in from the front edge.
+// It also shows a moment of what is coming, so it can swell out of
+// the floor and be at its full height just as it is heard.
+const LEAD = 0.13; // share of the window
+let shownSec = S.windowSec; // glides to the setting
 let opened = 0; // 0 resting on the opening, 1 following the playhead
 let lastTick = performance.now();
 const OPEN_MS = 650;
@@ -749,18 +873,65 @@ const lessMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 function fallWindow(dataV, active) {
   const now = performance.now();
   const step = lessMotion.matches ? 1 : Math.min(100, now - lastTick) / OPEN_MS;
+  shownSec = lessMotion.matches ? S.windowSec : S.windowSec + (shownSec - S.windowSec) * Math.exp(-(now - lastTick) / 90);
+  if (Math.abs(shownSec - S.windowSec) < 0.01) shownSec = S.windowSec;
   lastTick = now;
   opened = active ? Math.min(1, opened + step) : Math.max(0, opened - step);
-  const span = Math.min(1, S.windowSec / src.duration);
-  const follow = dataV - span;
+  const span = Math.min(1, shownSec / src.duration);
+  const follow = dataV - span * (1 - LEAD);
   // Past the opening there is nothing to slide from, so go straight there.
   if (follow >= 0) opened = active ? 1 : opened;
   const e = opened * opened * (3 - 2 * opened);
   return { start: follow * e, span };
 }
 
+// Color moves by each row keeping the color of its own moment, which the
+// waterfall carries past. With the whole track in view the rows stand still, so
+// there the palette turns instead.
+let turned = 0;
+let toured = 0; // how many palettes in, when they take turns
+let turnTick = performance.now();
+const loopsIn = (secs, loopSec) => Math.max(1, Math.round(secs / loopSec));
+/**
+ * Trips through the palette from the start of the track to its end. In the
+ * waterfall a whole number of them fits between the loop points, so they join
+ * up. Seen whole that many would be stripes, so there it is a single trip.
+ */
+function cyclesFor(s) {
+  if (src.kind === 'live') return s.windowSec / s.loopSec;
+  if (!isFall(s) || !src.duration) return 1;
+  const lap = loopSpan[1] - loopSpan[0];
+  return (loopsIn(lap, s.loopSec) * src.duration) / lap;
+}
+
+function driveColor() {
+  const now = performance.now();
+  const dt = Math.min(0.1, (now - turnTick) / 1000);
+  turnTick = now;
+  if (!S.motion) return;
+  const u = relief.uniforms;
+  const isLive = src.kind === 'live';
+  const still = !isLive && !isFall();
+  const running = isLive || player.playing;
+  u.uCycles.value = cyclesFor(S);
+  if (still && running) turned = (turned + dt / S.loopSec) % 1;
+  u.uCycleOff.value = isLive ? liveTurn : still ? -turned : 0;
+  if (S.palette !== TOUR) return;
+  if (running) toured += dt / (S.loopSec * 1.5);
+  relief.blendPalette(...tourAt(toured));
+}
+
 let seeking = false;
 relief.onFrame = () => {
+  driveColor();
+  relief.scrolling = src.kind === 'live';
+  const rolling = relief.scrolling || (isFall() && src.audioBuffer);
+  // live sound cannot be seen coming, so there it has to rise quickly
+  relief.uniforms.uRampIn.value = !rolling ? 0 : relief.scrolling ? 0.05 : LEAD;
+  relief.uniforms.uRampOut.value = rolling ? 0.1 : 0;
+  // a whole song gets soft ends as well; a picture keeps its corners
+  if (!rolling && src.audioBuffer && !fromPixels()) relief.uniforms.uRampIn.value = relief.uniforms.uRampOut.value = 0.02;
+  relief.uniforms.uEdge.value = fromPixels() ? 0 : S.edge;
   if (src.kind === 'live' && live.active && dataDims) {
     const now = performance.now();
     const dt = Math.min(0.25, (now - liveLast) / 1000);
@@ -778,7 +949,7 @@ relief.onFrame = () => {
     relief.setPlayhead(0, 0);
     return;
   }
-  const t = playerTime();
+  const { t, laps } = playerAt();
   const dataV = t / src.duration;
   if (!seeking) {
     $('seek').value = String(Math.round(dataV * 1000));
@@ -790,7 +961,7 @@ relief.onFrame = () => {
   if (isFall()) {
     const { start, span } = fallWindow(dataV, active);
     // once looped, the end of the track is still rolling away as it starts over
-    relief.setWindow(start, span, player.looped);
+    relief.setWindow(start, span, laps > 0, S.loop && t < loopSpan[1]);
     // in waterfall the leading edge *is* the playhead, so no cursor is drawn
     relief.setPlayhead(1, 0);
   } else {
@@ -811,32 +982,36 @@ function applyLook() {
   relief.setMode(S.mode);
   relief.setRidges(S.ridges);
   relief.set(lookUniforms(S));
+  relief.setGrid(blockUniforms(S));
   relief.setReverse(S.reverse);
   relief.setLight(S.lightAz, S.lightEl);
   relief.setDims({ W: S.width, H: S.height, D: S.depth });
   // Page colours restyle the whole document, and this runs on every slider
   // step, so they are only written when they change.
   const root = document.documentElement.style;
-  if (S.bg !== pageBg) {
-    pageBg = S.bg;
-    root.setProperty('--paper', S.bg);
-    const c = S.bg.replace('#', '');
+  const { bg, accent } = shownLook(S);
+  if (bg !== pageBg) {
+    pageBg = bg;
+    root.setProperty('--paper', bg);
+    const c = bg.replace('#', '');
     const lum =
       (0.2126 * parseInt(c.slice(0, 2), 16) + 0.7152 * parseInt(c.slice(2, 4), 16) + 0.0722 * parseInt(c.slice(4, 6), 16)) / 255;
     root.setProperty('--ink', lum > 0.5 ? '#2b2925' : '#efe7d8');
   }
-  if (S.accent !== pageAccent) {
-    pageAccent = S.accent;
-    root.setProperty('--accent', S.accent);
+  if (accent !== pageAccent) {
+    pageAccent = accent;
+    root.setProperty('--accent', accent);
   }
   $('grain').classList.toggle('off', !S.grain);
 }
 
+/** A preset is a whole look: what the terrain is made of, its color and its light. */
+const withPreset = (s, p) => ({ ...s, stops: DEFAULT_STOPS.slice(), motion: false, ...p });
+
 function applyPreset(name) {
   const p = PRESETS[name];
   if (!p) return;
-  Object.assign(S, p);
-  if (!p.stops) S.stops = DEFAULT_STOPS.slice();
+  Object.assign(S, withPreset(S, p));
   applyLook();
   refreshGui();
 }
@@ -850,6 +1025,7 @@ const ANALYSIS_KEYS = ['quality', 'cols', 'fmin', 'fmax', 'scale'];
 const SHAPE_KEYS = ['tilt', 'smooth', 'range', 'cut', 'gamma'];
 // Everything Lines mode paints over with the background colour.
 const SHADING_KEYS = ['colorMode', 'shadow', 'ambient', 'shadowStr', 'crestShade', 'lightAz', 'lightEl'];
+const STILL_COLOR_KEYS = ['colorMode', 'bg', 'shadow', 'highlight', 'line', 'accent'];
 const PITCH_KEYS = ['fmin', 'fmax', 'scale'];
 const PREVIEW_MAX_SLICES = 512;
 
@@ -864,11 +1040,14 @@ function previewWindow(s) {
 
 /** Why a setting changes nothing right now, or null when it does. */
 function inertReason(key) {
+  if (S.mode === 'blocks' && ['cols', 'crestShade', 'shadowStr', 'rim'].includes(key)) return 'No effect on Blocks.';
+  if (S.motion && STILL_COLOR_KEYS.includes(key)) return 'Moving color is on and stands in for this.';
   if (S.mode === 'surface' && (key === 'skirt' || key === 'crestShade')) return 'No effect in Surface mode, which has no ribbons.';
   if (S.mode === 'lines' && SHADING_KEYS.includes(key)) return 'No effect in Lines mode, which draws no shading.';
   if (key === 'motionSpeed' && !S.autoMove) return 'Only used while Auto move is on.';
   if (fromPixels()) {
     if (['range', 'tilt', 'quality'].includes(key)) return 'No effect on terrain built from image pixels.';
+    if (key === 'edge') return 'A picture keeps its own edges.';
     if (PITCH_KEYS.includes(key)) return 'With image pixels this changes the sound, not the terrain.';
   }
   return null;
@@ -883,9 +1062,20 @@ function syncInert() {
   // the panel shows just what applies.
   if (!playbackCtrls) return;
   const live = src.kind === 'live';
-  playbackCtrls.windowSec.show(live || isFall());
-  playbackCtrls.marker.show(!live && S.display === 'whole');
-  playbackCtrls.motionSpeed.show(S.autoMove);
+  const shown = {
+    windowSec: live || isFall(),
+    marker: !live && S.display === 'whole',
+    motionSpeed: S.autoMove,
+    blockCols: S.mode === 'blocks',
+    gap: S.mode === 'blocks',
+    ridges: S.mode !== 'blocks',
+    skirt: S.mode === 'ridges' || S.mode === 'lines',
+    palette: S.motion,
+    backdrop: S.motion,
+    loopSec: S.motion,
+    spread: S.motion,
+  };
+  for (const [key, on] of Object.entries(shown)) playbackCtrls[key].show(on);
 }
 
 function canPreview(key) {
@@ -932,14 +1122,15 @@ function whatIfHeights(s, changed) {
 /** Draw the terrain as it would look with one setting changed. Resolves to whether it could. */
 async function renderWhatIf(canvas, key, value, spec) {
   const preset = key === 'preset' && PRESETS[value];
-  const s = { ...S, ...(preset ? { ...preset, stops: preset.stops || DEFAULT_STOPS } : { [key]: value }), ...spec.also };
+  const s = { ...(preset ? withPreset(S, preset) : { ...S, [key]: value }), ...spec.also };
   try {
     const r = await whatIfHeights(s, key);
     return relief.snapshot(canvas, {
-      uniforms: lookUniforms(s),
+      uniforms: { ...lookUniforms(s), ...blockUniforms(s), uCycles: cyclesFor(s), uEdge: fromPixels() ? 0 : s.edge },
       heights: r && { data: r.heights, slices: r.slices, cols: r.cols },
       // heights made for the drawing already cover just the stretch it shows
       window: r && !r.whole ? [0, 1] : previewWindow(s),
+      moment: r && !r.whole ? previewWindow(s) : [0, 1],
       mode: s.mode,
       ridges: s.ridges,
       dims: { W: s.width, H: s.height, D: s.depth },
@@ -1029,8 +1220,10 @@ function pitchChanged() {
   else rebuildTerrain();
 }
 
-// Everything a preset sets. Changing one by hand means the look is no longer that preset.
-const PRESET_KEYS = new Set(Object.values(PRESETS).flatMap(Object.keys));
+// Everything a preset sets. Changing one by hand means the look is no longer that
+// preset, except for what it is made of: Blueprint in blocks is still Blueprint.
+const PRESET_KEYS = new Set([...Object.values(PRESETS).flatMap(Object.keys), 'motion', 'palette', 'backdrop']);
+PRESET_KEYS.delete('mode');
 let explain = null;
 
 function onGuiChange(e) {
@@ -1052,6 +1245,10 @@ function maybeReanalyze() {
   if (isFall()) rebuildTerrain();
 }
 
+// Laid out by how often a setting is reached for and how much it changes: what
+// the picture is made of, its color, its shape, then how you look at it. Rows
+// that only serve the choice above them appear with it. Fine tuning is under
+// Advanced, sorted the same way.
 function buildGui() {
   gui = new GUI({ container: $('panel'), title: 'Controls' });
 
@@ -1063,26 +1260,48 @@ function buildGui() {
     imageFolder.add(S, 'synthDuration', 2, 60, 0.5).name('Audio length (s)').onFinishChange(synthesize),
     imageFolder.add({ d: downloadWav }, 'd').name('Download WAV'),
   ];
+  const fSyn = imageFolder.addFolder('Sound');
+  fSyn.add(S, 'synthRange', 20, 90, 1).name('Synth dynamics (dB)').onFinishChange(synthesize);
+  fSyn.add(S, 'synthRows', 128, 1024, 32).name('Synth partials').onFinishChange(synthesize);
+  fSyn.add({ s: synthesize }, 's').name('Re-synthesize audio');
+  showImageControls(false);
 
   const fLook = gui.addFolder('Look');
   presetCtrl = fLook.add(S, 'preset', Object.keys(PRESETS)).name('Preset').onChange(applyPreset);
-  fLook.add(S, 'mode', { Ridges: 'ridges', Lines: 'lines', Surface: 'surface' }).name('Render mode').onChange(applyLook);
-  fLook.add(S, 'height', 0.2, 9, 0.05).name('Height').onChange(applyLook);
-  fLook.add(S, 'smooth', 0, 8, 0.1).name('Smoothing').onChange(applyShape);
-  fLook.add(S, 'ridges', 24, 600, 1).name('Ridge count').onChange(() => { own('ridges'); applyLook(); }).onFinishChange(maybeReanalyze);
-  fLook.add(S, 'range', 20, 120, 1).name('Quiet detail (dB)').onChange(applyShape);
-  fLook.add(S, 'gamma', 0.3, 3, 0.01).name('Contrast').onChange(applyShape);
+  fLook.add(S, 'mode', RENDER_MODES).name('Made of').onChange(applyLook);
+  const blockCtrl = fLook.add(S, 'blockCols', 16, 240, 1).name('Blocks across').onChange(applyLook);
+  const gapCtrl = fLook.add(S, 'gap', 0, 0.7, 0.01).name('Gap').onChange(applyLook);
+  const ridgeCtrl = fLook.add(S, 'ridges', 24, 600, 1).name('Ridge count').onChange(() => { own('ridges'); applyLook(); }).onFinishChange(maybeReanalyze);
+  const skirtCtrl = fLook.add(S, 'skirt', 0, 1.2, 0.01).name('Ridge depth').onChange(applyLook);
 
-  const fCam = gui.addFolder('Time & camera');
-  const windowCtrl = fCam.add(S, 'windowSec', 0.5, 30, 0.5).name('Seconds on screen')
+  const fMove = gui.addFolder('Moving color');
+  fMove.add(S, 'motion').name('Colors move').onChange(applyLook);
+  const paletteCtrl = fMove.add(S, 'palette', [...Object.keys(PALETTES), TOUR]).name('Palette').onChange(applyLook);
+  const backdropCtrl = fMove.add(S, 'backdrop', BACKDROPS).name('Background').onChange(applyLook);
+  const loopCtrl = fMove.add(S, 'loopSec', 4, 60, 1).name('Loop length (s)').onChange(applyLook);
+  const spreadCtrl = fMove.add(S, 'spread', 0, 1, 0.01).name('Color by height').onChange(applyLook);
+
+  const fShape = gui.addFolder('Shape');
+  fShape.add(S, 'height', 0.2, 9, 0.05).name('Height').onChange(applyLook);
+  fShape.add(S, 'smooth', 0, 8, 0.1).name('Smoothing').onChange(reshape);
+  fShape.add(S, 'edge', 0, 0.3, 0.01).name('Soft edges').onChange(applyLook);
+  fShape.add(S, 'gamma', 0.3, 3, 0.01).name('Contrast').onChange(reshape);
+  fShape.add(S, 'range', 20, 120, 1).name('Quiet detail (dB)').onChange(reshape);
+
+  const fView = gui.addFolder('View');
+  const windowCtrl = fView.add(S, 'windowSec', 0.5, 30, 0.5).name('Seconds on screen')
     .onFinishChange(() => { if (isFall()) applyFit(); maybeReanalyze(); });
-  const markerCtrl = fCam.add(S, 'marker').name('Playhead marker');
-  fCam.add(S, 'view', {
+  const markerCtrl = fView.add(S, 'marker').name('Playhead marker');
+  fView.add(S, 'view', {
     Reference: 'reference', Timeline: 'timeline', Front: 'front', Side: 'side', 'Low angle': 'low', 'Top down': 'top',
-  }).name('View').onChange((v) => { own('view'); relief.setView(v); });
-  fCam.add(S, 'autoMove').name('Auto move').onChange((v) => relief.setAutoMove(v, S.motionSpeed));
-  const speedCtrl = fCam.add(S, 'motionSpeed', 0.25, 3, 0.05).name('Motion speed').onChange((v) => relief.setAutoMove(S.autoMove, v));
-  playbackCtrls = { windowSec: windowCtrl, marker: markerCtrl, motionSpeed: speedCtrl };
+  }).name('Camera angle').onChange((v) => { own('view'); relief.setView(v); });
+  fView.add(S, 'autoMove').name('Auto move').onChange((v) => relief.setAutoMove(v, S.motionSpeed));
+  const speedCtrl = fView.add(S, 'motionSpeed', 0.25, 3, 0.05).name('Move speed').onChange((v) => relief.setAutoMove(S.autoMove, v));
+
+  playbackCtrls = {
+    windowSec: windowCtrl, marker: markerCtrl, motionSpeed: speedCtrl, blockCols: blockCtrl, gap: gapCtrl,
+    ridges: ridgeCtrl, skirt: skirtCtrl, palette: paletteCtrl, loopSec: loopCtrl, backdrop: backdropCtrl, spread: spreadCtrl,
+  };
 
   liveFolder = gui.addFolder('Live input');
   liveFolder.add({ mic: () => startLive('device') }, 'mic').name('Use a microphone or input');
@@ -1094,54 +1313,47 @@ function buildGui() {
 
   const fAdv = gui.addFolder('Advanced');
 
-  const fAna = fAdv.addFolder('Analysis');
-  fAna.add(S, 'quality', { Standard: 'standard', High: 'high', 'Ultra (slow)': 'ultra' }).name('Analysis quality').onChange(rebuildTerrain);
-  fAna.add(S, 'cols', 128, 2048, 16).name('Frequency detail').onFinishChange(rebuildTerrain);
+  const fCol = fAdv.addFolder('Colors');
+  fCol.addColor(S, 'bg').name('Background').onChange(applyLook);
+  fCol.addColor(S, 'highlight').name('Highlight').onChange(applyLook);
+  fCol.addColor(S, 'shadow').name('Shadow').onChange(applyLook);
+  fCol.addColor(S, 'line').name('Lines').onChange(applyLook);
+  fCol.add(S, 'lineOpacity', 0, 1, 0.01).name('Line strength').onChange(applyLook);
+  fCol.addColor(S, 'accent').name('Playhead').onChange(applyLook);
+  fCol.add(S, 'colorMode', { 'By light': 'lit', 'By loudness': 'ramp' }).name('Shading').onChange(applyLook);
+
+  const fLight = fAdv.addFolder('Light');
+  fLight.add(S, 'lightAz', -180, 179, 1).name('Light angle').onChange(applyLook);
+  fLight.add(S, 'lightEl', 2, 88, 1).name('Light height').onChange(applyLook);
+  fLight.add(S, 'ambient', 0, 1, 0.01).name('Ambient light').onChange(applyLook);
+  fLight.add(S, 'shadowStr', 0, 1, 0.01).name('Cast shadows').onChange(applyLook);
+  fLight.add(S, 'crestShade', 0, 1, 0.01).name('Crest shading').onChange(applyLook);
+  fLight.add(S, 'rim', 0, 0.6, 0.01).name('Rim light').onChange(applyLook);
+  fLight.add(S, 'fog', 0, 1, 0.01).name('Depth fade').onChange(applyLook);
+
+  const fSize = fAdv.addFolder('Size & direction');
+  fSize.add(S, 'width', 3, 36, 0.1).name('Width').onChange(applyLook).onFinishChange(() => relief.reframe());
+  fSize.add(S, 'depth', 2, 60, 0.1).name('Depth').onChange(() => { own('depth'); applyLook(); }).onFinishChange(() => relief.reframe());
+  fSize.add(S, 'reverse').name('Reverse time').onChange(applyLook);
+
+  const fAna = fAdv.addFolder('Sound analysis');
   fAna.add(S, 'fmin', 10, 500, 1).name('Min Hz').onFinishChange(pitchChanged);
   fAna.add(S, 'fmax', 1000, 22050, 100).name('Max Hz').onFinishChange(pitchChanged);
   fAna.add(S, 'scale', { Logarithmic: 'log', Mel: 'mel', Linear: 'linear' }).name('Frequency scale').onChange(pitchChanged);
+  fAna.add(S, 'tilt', -6, 9, 0.1).name('Treble lift (dB/oct)').onChange(reshape);
+  fAna.add(S, 'cut', 0, 0.6, 0.005).name('Noise cut').onChange(reshape);
+  fAna.add(S, 'cols', 128, 2048, 16).name('Frequency detail').onFinishChange(rebuildTerrain);
+  fAna.add(S, 'quality', { Standard: 'standard', High: 'high', 'Ultra (slow)': 'ultra' }).name('Analysis quality').onChange(rebuildTerrain);
 
-  const fShape = fAdv.addFolder('Shape');
-  fShape.add(S, 'tilt', -6, 9, 0.1).name('Treble lift (dB/oct)').onChange(applyShape);
-  fShape.add(S, 'cut', 0, 0.6, 0.005).name('Noise cut').onChange(applyShape);
-  fShape.add(S, 'width', 3, 24, 0.1).name('Width').onChange(applyLook).onFinishChange(() => relief.reframe());
-  fShape.add(S, 'depth', 2, 40, 0.1).name('Depth').onChange(() => { own('depth'); applyLook(); }).onFinishChange(() => relief.reframe());
-  fShape.add(S, 'skirt', 0, 1.2, 0.01).name('Ridge depth').onChange(applyLook);
-  fShape.add(S, 'reverse').name('Reverse time').onChange(applyLook);
-
-  const fCol = fAdv.addFolder('Colour & light');
-  fCol.add(S, 'colorMode', { 'Lit relief': 'lit', 'Colour ramp': 'ramp' }).name('Shading').onChange(applyLook);
-  fCol.addColor(S, 'bg').name('Background').onChange(applyLook);
-  fCol.addColor(S, 'shadow').name('Shadow').onChange(applyLook);
-  fCol.addColor(S, 'highlight').name('Highlight').onChange(applyLook);
-  fCol.addColor(S, 'line').name('Lines').onChange(applyLook);
-  fCol.addColor(S, 'accent').name('Playhead').onChange(applyLook);
-  fCol.add(S, 'lineOpacity', 0, 1, 0.01).name('Line strength').onChange(applyLook);
-  fCol.add(S, 'crestShade', 0, 1, 0.01).name('Crest shading').onChange(applyLook);
-  fCol.add(S, 'shadowStr', 0, 1, 0.01).name('Cast shadows').onChange(applyLook);
-  fCol.add(S, 'rim', 0, 0.6, 0.01).name('Rim light').onChange(applyLook);
-  fCol.add(S, 'fog', 0, 1, 0.01).name('Depth fade').onChange(applyLook);
-  fCol.add(S, 'ambient', 0, 1, 0.01).name('Ambient light').onChange(applyLook);
-  fCol.add(S, 'lightAz', -180, 179, 1).name('Light angle').onChange(applyLook);
-  fCol.add(S, 'lightEl', 2, 88, 1).name('Light height').onChange(applyLook);
-  fCol.add(S, 'grain').name('Paper grain').onChange(applyLook);
-  fCol.add(S, 'renderScale', 0.5, 2, 0.25).name('Render quality').onChange((v) => relief.setRenderScale(v));
-
-  const fSyn = imageFolder.addFolder('Sound');
-  showImageControls(false);
-  fSyn.add(S, 'synthRange', 20, 90, 1).name('Synth dynamics (dB)').onFinishChange(synthesize);
-  fSyn.add(S, 'synthRows', 128, 1024, 32).name('Synth partials').onFinishChange(synthesize);
-  fSyn.add({ s: synthesize }, 's').name('Re-synthesize audio');
+  const fRender = fAdv.addFolder('Rendering');
+  fRender.add(S, 'renderScale', 0.5, 2, 0.25).name('Render quality').onChange((v) => relief.setRenderScale(v));
+  fRender.add(S, 'grain').name('Paper grain').onChange(applyLook);
 
   // on a phone the open panel would cover the terrain it controls
-  if (window.matchMedia('(max-width: 640px)').matches) gui.close();
+  if (SMALL_SCREEN) gui.close();
   gui.onChange(onGuiChange);
 
-  fAdv.close();
-  fAna.close();
-  fShape.close();
-  fCol.close();
-  fSyn.close();
+  [fSyn, fAdv, fCol, fLight, fSize, fAna, fRender].forEach((f) => f.close());
 }
 
 /* -------------------------------------------------------------- events -- */
@@ -1162,7 +1374,7 @@ $('empty-mic').addEventListener('click', () => startLive('device'));
 $('empty-share').addEventListener('click', () => startLive('share'));
 // phones cannot share a tab's sound
 $('empty-share-wrap').hidden = !navigator.mediaDevices?.getDisplayMedia;
-$('loop').addEventListener('click', () => { S.loop = !S.loop; syncLoop(); });
+$('loop').addEventListener('click', () => setLoop(!S.loop));
 $('seek').addEventListener('pointerdown', () => { seeking = true; });
 $('seek').addEventListener('pointerup', () => { seeking = false; });
 $('seek').addEventListener('input', (e) => {
@@ -1226,7 +1438,9 @@ let noticeTimer = 0;
 function applySettings(next) {
   const rebuild = REBUILD_KEYS.some((k) => S[k] !== next[k]) || isFall() !== isFall(next);
   const resynth = src.kind === 'image' && ['invert', ...PITCH_KEYS].some((k) => S[k] !== next[k]);
-  Object.assign(S, next);
+  const { loop } = next;
+  Object.assign(S, next, { loop: S.loop });
+  setLoop(loop);
   applyLook();
   relief.setRenderScale(S.renderScale);
   relief.setAutoMove(S.autoMove, S.motionSpeed);
@@ -1254,7 +1468,7 @@ function resetSettings() {
   fit = null;
   if (src.kind === 'image' && src.bitmap) {
     fit = { source: 'image', base: { depth: next.depth }, owned: new Set(['depth']) };
-    next.depth = Math.min(26, Math.max(3, next.width * src.aspect));
+    next.depth = Math.min(60, Math.max(3, next.width * src.aspect));
   }
   if (src.kind === 'audio' && src.duration) {
     fit = { source: 'audio', base: pickKeys(next, FIT_KEYS), owned: new Set(FIT_KEYS) };
@@ -1320,6 +1534,7 @@ function hideCursorSoon() {
 async function enterPresentation() {
   if (presenting) return;
   presenting = true;
+  syncInset();
   hideNotice();
   document.body.classList.add('presenting');
   try {
@@ -1339,6 +1554,7 @@ async function enterPresentation() {
 function exitPresentation() {
   if (!presenting) return;
   presenting = false;
+  syncInset();
   document.body.classList.remove('presenting', 'cursor-hidden');
   clearTimeout(cursorTimer);
   clearTimeout(hintTimer);
@@ -1362,6 +1578,13 @@ window.addEventListener('pointermove', () => {
   if (presenting) hideCursorSoon();
 });
 
+/** The open panel covers the right of the picture, unless there is little else. */
+function syncInset() {
+  const covers = !presenting && !gui._closed && window.innerWidth >= 1000;
+  relief.setInset(covers ? $('panel').offsetWidth + 12 : 0);
+}
+window.addEventListener('resize', syncInset);
+
 /* ----------------------------------------------------------------- go --- */
 
 // Level-meter scramble on the top bar's labels
@@ -1374,7 +1597,10 @@ wipeLink(document.querySelector('.brand'));
 // Starts empty on purpose: no sample audio is loaded until you give it one.
 buildGui();
 explain = initExplain({ gui, panel: $('panel'), card: $('explain'), hint: $('hint'), inert: inertReason, canPreview, render: renderWhatIf });
+gui.onOpenClose((g) => { if (g === gui) syncInset(); });
+syncInset();
 applyLook();
+relief.setView(S.view, false);
 syncDisplay();
 syncLoop();
 updateTransportEnabled();
@@ -1404,6 +1630,12 @@ window.__app = {
   live,
   S,
   relief,
+  get loopSpan() { return loopSpan; },
+  get player() { return { ...player, ...playerAt() }; },
+  applyLook,
+  applyPreset,
+  refreshGui,
+  drawLook: renderWhatIf,
   get dims() { return dataDims; },
   get src() { return src; },
 };

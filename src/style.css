@@ -2,7 +2,7 @@
 @import './shared/wipe.css';
 
 :root {
-  --paper: #10365e;
+  --paper: #130c1c;
   --ink: #efe7d8;
   --chrome: rgba(28, 25, 21, 0.86);
   --chrome-text: #ece3d2;
@@ -267,6 +267,8 @@ html, body {
   --widget-padding: 0 0 0 6px;
   --slider-input-min-width: 46px;
   --slider-input-width: 46px;
+  --color-input-min-width: 74px; /* a whole hex value */
+  --color-input-width: 74px;
   --checkbox-size: 18px;
   --folder-indent: 0px;
 }
@@ -277,7 +279,7 @@ html, body {
   box-shadow: 0 10px 34px rgba(0, 0, 0, 0.26);
   max-height: calc(100vh - 74px);
 }
-#panel .lil-title { height: 32px; font-size: 13px; color: #f2ead9; cursor: pointer; }
+#panel .lil-title { flex: none; height: 32px; font-size: 13px; color: #f2ead9; cursor: pointer; }
 /* sections are told apart by space and weight, not by rules and boxes */
 #panel .lil-root > .lil-children > .lil-gui > .lil-title { border: 0; }
 #panel .lil-root > .lil-children > .lil-gui > .lil-children { padding-bottom: 6px; }
