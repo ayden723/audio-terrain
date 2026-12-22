@@ -16,29 +16,36 @@ wipeIn();
 
 const SMALL_SCREEN = window.matchMedia('(max-width: 640px)').matches;
 
+// The shape each material looks best in. Blocks average the sound across their own
+// width, so they can show it raw and packed. Drawn as a sheet or as lines that is a
+// wall of spikes, so those spread the bass out and are seen from higher up.
+const ROLLING = { scale: 'log', range: 83, gamma: 2.04, cut: 0, height: 3.6, edge: 0.07, view: 'corner' };
+const SHAPES = {
+  blocks: { scale: 'mel', range: 68, gamma: 1.95, cut: 0.085, height: 4.5, edge: 0.12, view: 'low', smooth: 0 },
+  surface: { ...ROLLING, smooth: 0.8 },
+  ridges: { ...ROLLING, smooth: 2.5 },
+  lines: { ...ROLLING, smooth: 4 },
+};
+/** What to change when going from one material to another: whatever you have not set by hand. */
+const shapeChange = (s, from, to) =>
+  Object.fromEntries(Object.entries(SHAPES[to]).filter(([k, v]) => s[k] === SHAPES[from][k] && s[k] !== v));
+
 const S = {
   // analysis — time resolution is chosen automatically from the source
-  quality: 'high',
+  quality: SMALL_SCREEN ? 'high' : 'ultra',
   cols: 900,
-  fmin: 30,
-  fmax: 18000,
-  scale: 'log',
+  fmin: 10,
+  fmax: 22050,
   // shaping
-  range: 68,
   tilt: 1.5,
-  gamma: 1.25,
-  cut: 0,
-  smooth: 2,
   // geometry
   ridges: 260,
-  height: 3.6,
   width: 22,
   depth: 19,
-  edge: 0.12, // share of the width each side takes to come down
   reverse: false,
   // playback: how the audio is laid out over time: waterfall, reveal or whole
   display: 'waterfall',
-  windowSec: 8, // seconds on screen in the waterfall
+  windowSec: 9.5, // seconds on screen in the waterfall
   marker: true, // the line marking the current moment on the whole track
   loop: true,
   // look — seeded from the default preset so the two can't drift apart
@@ -48,17 +55,16 @@ const S = {
   backdrop: 'sky',
   loopSec: 16,
   spread: 0.45,
-  preset: 'Sunset Blocks',
-  ...PRESETS['Sunset Blocks'],
+  preset: 'Neon Blocks',
+  ...PRESETS['Neon Blocks'],
   shadowLen: 1.4,
   shadowSteps: 8,
   renderScale: 1,
   // blocks
-  blockCols: SMALL_SCREEN ? 64 : 120,
-  gap: 0.18,
+  blockCols: SMALL_SCREEN ? 96 : 203,
+  gap: 0.42,
   autoMove: false,
   motionSpeed: 1,
-  view: 'reference',
   // live
   liveDevice: '',
   // image
@@ -67,6 +73,7 @@ const S = {
   synthDuration: 12,
   synthRange: 55,
   synthRows: 512,
+  ...SHAPES[PRESETS['Neon Blocks'].mode],
 };
 
 const RENDER_MODES = { Surface: 'surface', Blocks: 'blocks', Ridges: 'ridges', Lines: 'lines' };
@@ -196,6 +203,7 @@ async function requestAnalysis() {
     if (gen !== srcGen) return; // the source changed while this ran
     dataDims = { slices: r.slices, cols: r.cols };
     await applyShape();
+    prepareOther();
   } catch (err) {
     if (gen === srcGen) toast(`Analysis failed: ${err.message}`);
   } finally {
@@ -203,6 +211,13 @@ async function requestAnalysis() {
     analyzing = false;
     if (analyzeQueued) { analyzeQueued = false; requestAnalysis(); }
   }
+}
+
+/** Have the pitch scale the other looks use worked out too, so picking one is quick. */
+function prepareOther() {
+  if (SMALL_SCREEN || src.kind !== 'audio') return;
+  const scale = S.scale === 'log' ? 'mel' : 'log';
+  worker.postMessage({ type: 'prepare', params: { ...analysisParams({ ...S, scale }, fallSlices()), fine: fallSlices() } });
 }
 
 function buildImageTerrain() {
@@ -489,7 +504,9 @@ async function loadImageFile(file) {
     endLive();
     stopPlayback();
     releaseFit();
-    fit = { source: 'image', base: { depth: S.depth }, owned: new Set(['depth']) };
+    // seen from low down a picture cannot be made out
+    fit = { source: 'image', base: { depth: S.depth, view: S.view }, owned: new Set(['depth', 'view']) };
+    if (S.view === SHAPES[S.mode].view) S.view = 'reference';
     srcGen++;
     src.kind = 'image';
     setBitmap(bitmap);
@@ -502,7 +519,7 @@ async function loadImageFile(file) {
     src.aspect = width / height; // of the file itself, before any downscaling
     S.depth = Math.min(60, Math.max(3, (S.width * width) / height));
     relief.setDims({ D: S.depth });
-    relief.reframe(false);
+    relief.setView(S.view, false);
     showImageControls(true);
     autoDisplay();
     updateTransportEnabled();
@@ -601,15 +618,20 @@ function allocLive() {
   liveLast = performance.now();
   dataDims = { slices, cols };
 
+  mapLive();
+  relief.setData(liveRing, slices, cols);
+  relief.setWindow(0, 1);
+}
+
+/** Lay the live spectrum out along the pitch axis. */
+function mapLive() {
+  const { cols } = dataDims;
   live.buildMap(cols, S.fmin, S.fmax, S.scale);
   const centers = live.map ? live.map.centers : null;
   liveOct = new Float32Array(cols);
   for (let c = 0; c < cols; c++) {
     liveOct[c] = Math.log2(Math.max(centers ? centers[c] : 1000, 1) / 1000);
   }
-
-  relief.setData(liveRing, slices, cols);
-  relief.setWindow(0, 1);
 }
 
 function resetLive() {
@@ -976,9 +998,28 @@ relief.onFrame = () => {
 
 let pageBg = null;
 let pageAccent = null;
+let madeOf = S.mode; // what was last drawn, to know when it changes
+
+/** Take on the shape that suits a new material. */
+function reshapeFor(mode) {
+  const from = madeOf;
+  madeOf = mode;
+  const change = shapeChange(S, from, mode);
+  if (!Object.keys(change).length && fit?.base.view !== SHAPES[from].view) return;
+  // the camera a song goes back to after being seen whole
+  if (fit?.base.view === SHAPES[from].view) fit.base.view = SHAPES[mode].view;
+  Object.assign(S, change);
+  refreshGui();
+  if (change.view && !relief.moved) relief.setView(S.view);
+  if (!src.kind) return;
+  if (change.scale && src.kind === 'live') mapLive(); // what is on screen rolls away as it was
+  else if (change.scale && !fromPixels()) requestAnalysis();
+  else reshape();
+}
 
 /** Push the current look and geometry settings to the renderer and the page. */
 function applyLook() {
+  if (S.mode !== madeOf) reshapeFor(S.mode);
   relief.setMode(S.mode);
   relief.setRidges(S.ridges);
   relief.set(lookUniforms(S));
@@ -1123,8 +1164,11 @@ function whatIfHeights(s, changed) {
 async function renderWhatIf(canvas, key, value, spec) {
   const preset = key === 'preset' && PRESETS[value];
   const s = { ...(preset ? withPreset(S, preset) : { ...S, [key]: value }), ...spec.also };
+  const change = shapeChange(S, S.mode, s.mode);
+  Object.assign(s, change);
+  const redo = change.scale && !fromPixels() ? 'scale' : Object.keys(change).some((k) => SHAPE_KEYS.includes(k)) ? 'smooth' : key;
   try {
-    const r = await whatIfHeights(s, key);
+    const r = await whatIfHeights(s, redo);
     return relief.snapshot(canvas, {
       uniforms: { ...lookUniforms(s), ...blockUniforms(s), uCycles: cyclesFor(s), uEdge: fromPixels() ? 0 : s.edge },
       heights: r && { data: r.heights, slices: r.slices, cols: r.cols },
@@ -1136,7 +1180,7 @@ async function renderWhatIf(canvas, key, value, spec) {
       dims: { W: s.width, H: s.height, D: s.depth },
       light: [s.lightAz, s.lightEl],
       reverse: s.reverse,
-      view: key === 'view' ? value : null,
+      view: key === 'view' ? value : change.view && !relief.moved ? s.view : null,
       reframe: spec.reframe,
       zoom: spec.zoom,
       play: spec.play,
@@ -1293,7 +1337,7 @@ function buildGui() {
     .onFinishChange(() => { if (isFall()) applyFit(); maybeReanalyze(); });
   const markerCtrl = fView.add(S, 'marker').name('Playhead marker');
   fView.add(S, 'view', {
-    Reference: 'reference', Timeline: 'timeline', Front: 'front', Side: 'side', 'Low angle': 'low', 'Top down': 'top',
+    Reference: 'reference', Corner: 'corner', Timeline: 'timeline', Front: 'front', Side: 'side', 'Low angle': 'low', 'Top down': 'top',
   }).name('Camera angle').onChange((v) => { own('view'); relief.setView(v); });
   fView.add(S, 'autoMove').name('Auto move').onChange((v) => relief.setAutoMove(v, S.motionSpeed));
   const speedCtrl = fView.add(S, 'motionSpeed', 0.25, 3, 0.05).name('Move speed').onChange((v) => relief.setAutoMove(S.autoMove, v));
@@ -1475,13 +1519,15 @@ function resetSettings() {
     target: relief.controls.target.clone(),
   };
   const next = structuredClone(DEFAULTS);
+  madeOf = next.mode; // its smoothing comes with it
   for (const k of SOURCE_KEYS) next[k] = S[k];
   displayPicked = false;
   if (src.kind === 'image') next.display = 'whole';
   // an image keeps its own proportions rather than the default depth
   fit = null;
   if (src.kind === 'image' && src.bitmap) {
-    fit = { source: 'image', base: { depth: next.depth }, owned: new Set(['depth']) };
+    fit = { source: 'image', base: { depth: next.depth, view: next.view }, owned: new Set(['depth', 'view']) };
+    next.view = 'reference';
     next.depth = Math.min(60, Math.max(3, next.width * src.aspect));
   }
   if (src.kind === 'audio' && src.duration) {
@@ -1496,6 +1542,7 @@ function resetSettings() {
 function undoReset() {
   if (!undoSnapshot) return;
   const { settings, cam, target, fit: savedFit } = undoSnapshot;
+  madeOf = settings.mode;
   displayPicked = undoSnapshot.displayPicked;
   undoSnapshot = null;
   fit = savedFit && { source: savedFit.source, base: savedFit.base, owned: new Set(savedFit.owned) };

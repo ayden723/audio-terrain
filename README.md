@@ -39,7 +39,7 @@ windows where the display columns are narrow (low frequencies) and short windows
 where they are wide (high frequencies), blended per column. Every slice averages
 several overlapping frames, which is what keeps the surface smooth instead of
 noisy. **Analysis quality** trades time for fidelity — *Ultra* uses 1024/4096/16384
-point windows at 8x overlap.
+point windows at 8x overlap, and is the default except on phones.
 
 ### Long files
 
@@ -124,10 +124,12 @@ window than a short one.
 ### Looks and moving color
 
 A **Preset** is a whole look: what the terrain is made of (blocks, a surface,
-ridges or lines), its colors and its light. In Sunset Blocks, Ember Ridges and
-Neon Lines the colors move: they go through a palette and back at a steady pace,
+ridges or lines), its colors and its light. In Neon Blocks (the
+default), Sunset Blocks, Ember Ridges and Neon Lines the colors move: they go through a palette and back at a steady pace,
 and each row keeps the color of its own moment, so in the waterfall the colors
-roll away with the sound. **Background** sets how the backdrop joins in; *Rolling
+roll away with the sound. Each material brings the
+shape, pitch scale and camera angle that suit it (`SHAPES` in `src/main.js`), except
+for anything you have set by hand. **Background** sets how the backdrop joins in; *Rolling
 sky* carries each color off the back of the terrain and up behind it.
 
 ### Setting previews
@@ -275,7 +277,7 @@ Four things keep a full-length song workable:
   slider never blurs millions of cells on the main thread, and nothing large is
   copied between threads.
 
-A 4-minute track measures about 1.5s to load and analyse on a 12-thread laptop, and orbits at
+A 4-minute track measures about 3s to load and analyse on a 12-thread laptop, and orbits at
 60fps on integrated graphics.
 
 - `index.html`, `src/home/` — the Sound Labs home page: animated background,

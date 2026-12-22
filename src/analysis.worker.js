@@ -184,6 +184,13 @@ function chunkOn(helper, job) {
   });
 }
 
+/** Two analyses can be going at once, so each helper takes its chunks one by one. */
+function inTurn(helper, job) {
+  const mine = (helper.turn || Promise.resolve()).then(() => (helper.dead ? analyzeRows(job) : chunkOn(helper, job)));
+  helper.turn = mine;
+  return mine;
+}
+
 async function analyze(source, p, id) {
   const slices = Math.max(2, p.slices | 0);
   const cols = Math.max(8, p.cols | 0);
@@ -205,7 +212,7 @@ async function analyze(source, p, id) {
       if (id != null) self.postMessage({ type: 'progress', id, value: done / slices });
     }
   };
-  if (crew.length) await Promise.all(crew.map((h) => work((job) => (h.dead ? analyzeRows(job) : chunkOn(h, job)))));
+  if (crew.length) await Promise.all(crew.map((h) => work((job) => inTurn(h, job))));
   else await work(analyzeRows);
   return { values, slices, cols, freqs: centers, isDb: true };
 }
@@ -234,20 +241,26 @@ function regroup(d, slices) {
 }
 const DB_TO_LN = Math.LN10 / 10;
 
-// The finest analysis of the loaded audio. The waterfall and the whole track are
-// the same sound cut into more or fewer slices, so going between them only
-// regroups this.
-let fine = null; // { key, data }
+// The finest analyses of the loaded audio, newest last. The waterfall and the
+// whole track are the same sound cut into more or fewer slices, so going between
+// them only regroups one of these. Two are kept, one per pitch scale in use.
+const KEEP = 2;
+let fine = []; // { key, slices, data: a promise }
 
-async function analysisFor(p, id) {
+function fineFor(p, id) {
   const { slices, fine: most, ...rest } = p;
   const key = JSON.stringify(rest);
-  if (!fine || fine.key !== key || fine.data.slices < slices) {
-    fine = null;
-    fine = { key, data: await analyze(audio, { ...rest, slices: Math.max(slices, most || 0) }, id) };
+  let hit = fine.find((f) => f.key === key && f.slices >= slices);
+  fine = fine.filter((f) => f !== hit && f.key !== key);
+  if (!hit) {
+    const n = Math.max(slices, most || 0);
+    hit = { key, slices: n, data: analyze(audio, { ...rest, slices: n }, id) };
   }
-  return regroup(fine.data, slices);
+  fine = [...fine, hit].slice(-KEEP);
+  return hit.data;
 }
+
+const analysisFor = async (p, id) => regroup(await fineFor(p, id), p.slices);
 
 async function specimenData(p) {
   const key = JSON.stringify(p);
@@ -493,7 +506,13 @@ function shapeHeights(d, p, ref) {
 
 // One message at a time, in the order they came, though some have to wait.
 let queue = Promise.resolve();
-self.onmessage = (e) => { queue = queue.then(() => handle(e.data)); };
+self.onmessage = (e) => {
+  const m = e.data;
+  // Worked out on the side, and only where that holds nothing else up.
+  if (m.type === 'prepare') {
+    queue = queue.then(() => { if (audio && getHelpers().length) fineFor(m.params, null).catch(() => {}); });
+  } else queue = queue.then(() => handle(m));
+};
 
 async function handle(m) {
   try {
@@ -504,14 +523,14 @@ async function handle(m) {
     }
     if (m.type === 'setAudio') {
       audio = { samples: m.samples, sampleRate: m.sampleRate };
-      fine = null;
+      fine = [];
       return;
     }
     if (m.type === 'clear') {
       // the source went away (live input took over): let its samples go
       audio = null;
       data = null;
-      fine = null;
+      fine = [];
       return;
     }
     if (m.type === 'analyze') {
