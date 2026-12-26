@@ -227,7 +227,7 @@ difference beside it.
 Data and Detail need a new capture. Precision, Range and Sea re-voice the
 current area at once. **Save WAV** exports 16-bit, 48 kHz audio.
 
-Credits: USGS 3D Elevation Program; Copernicus WorldDEM-30 © DLR e.V.
+Credits: USGS 3D Elevation Program; produced using Copernicus WorldDEM-30 © DLR e.V.
 2010-2014 and © Airbus Defence and Space GmbH 2014-2018, provided under
 COPERNICUS by the European Union and ESA; basemaps by OpenTopoMap and
 OpenFreeMap, map data © OpenStreetMap contributors.
@@ -287,6 +287,10 @@ A 4-minute track measures about 3s to load and analyse on a 12-thread laptop, an
   `render.js` (topographic drawing), `sound.worker.js` (runs those three off the
   main thread), `main.js` (map, playback)
 - `worker/index.js` — the Copernicus tile pass-through
+- `privacy/`, `terms/`, `credits/`, `src/legal/` — the site information pages. Update Privacy whenever
+  the site starts contacting a new service or saving something new. The contact address is
+  `CONTACT_EMAIL` in `vite.config.js`
+- `licenses.js` — writes `/licenses.txt` from the installed libraries at build time
 - `src/shared/` — what both tools use: the FFT (`fft.js`), the frequency axis
   (`freq.js`), small helpers (`util.js`), the level-meter label scramble and the
   scanline wipe between pages

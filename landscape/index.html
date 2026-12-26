@@ -70,10 +70,10 @@
       <section id="map-pane" class="pane">
         <div class="pane-head">
           <span class="pane-title">Area</span>
-          <select id="place" title="Jump to a place">
+          <select id="place" aria-label="Jump to a place" title="Jump to a place">
             <option value="">Places…</option>
           </select>
-          <select id="basemap" title="Map style">
+          <select id="basemap" aria-label="Map style" title="Map style">
             <option value="topo">Topographic</option>
             <option value="streets">Streets</option>
           </select>
@@ -101,14 +101,14 @@
             <button data-view="diff" title="Where the two differ, in metres">Difference</button>
           </div>
           <div class="opts only3d">
-            <select id="look" title="Look"></select>
-            <select id="mode" title="Ridges: one ridge per moment of the sound. Surface: one continuous sheet. Lines: outlines only.">
+            <select id="look" aria-label="Look" title="Look"></select>
+            <select id="mode" aria-label="Drawn as" title="Ridges: one ridge per moment of the sound. Surface: one continuous sheet. Lines: outlines only.">
               <option value="preset">Preset mode</option>
               <option value="ridges">Ridges</option>
               <option value="surface">Surface</option>
               <option value="lines">Lines</option>
             </select>
-            <select id="ridges" title="How many ridges are drawn along time. The sound is the same either way.">
+            <select id="ridges" aria-label="Number of ridges" title="How many ridges are drawn along time. The sound is the same either way.">
               <option value="60">60 ridges</option>
               <option value="100">100 ridges</option>
               <option value="140">140 ridges</option>
@@ -116,7 +116,7 @@
               <option value="300">300 ridges</option>
               <option value="all">Every column</option>
             </select>
-            <select id="vscale" title="Height against ground distance. ×1 is true scale.">
+            <select id="vscale" aria-label="Height scale" title="Height against ground distance. ×1 is true scale.">
               <option value="auto">Height: auto</option>
               <option value="1">Height ×1 (true)</option>
               <option value="1.5">Height ×1.5</option>
@@ -124,7 +124,7 @@
               <option value="3">Height ×3</option>
               <option value="5">Height ×5</option>
             </select>
-            <select id="cam" title="Camera">
+            <select id="cam" aria-label="Camera angle" title="Camera">
               <option value="reference">From the east</option>
               <option value="low">Low angle</option>
               <option value="side">From the north</option>
@@ -134,8 +134,8 @@
           </div>
         </div>
         <div class="pane-body">
-          <div id="stage3d"><canvas id="view3d"></canvas><div id="grain" class="off"></div></div>
-          <canvas id="spec" hidden></canvas>
+          <div id="stage3d"><canvas id="view3d" role="img" aria-label="3D terrain, empty until you hear an area"></canvas><div id="grain" class="off"></div></div>
+          <canvas id="spec" role="img" aria-label="Topographic map, empty until you hear an area" hidden></canvas>
           <div id="playhead" hidden></div>
           <div id="empty">
             <svg viewBox="0 0 48 32" aria-hidden="true"><path d="M3 28l12-15 8 9 6-6 16 12z" /><path d="M3 9V3h6M45 9V3h-6" /></svg>
@@ -165,7 +165,7 @@
       <div id="stats" class="idle">
         <div class="acc"><span class="k">Round trip</span> no area heard yet</div>
         <div class="meta">Once you hear an area, this says how far the heights read back out of the sound are from the data that went in.</div>
-        <div class="attr">&nbsp;</div>
+        <div class="attr">Elevation: USGS 3D Elevation Program, and data produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved. <a href="/credits/">Credits</a> <a href="/privacy/">Privacy</a> <a href="/terms/">Terms</a></div>
       </div>
     </footer>
 

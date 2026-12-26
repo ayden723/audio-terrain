@@ -9,11 +9,12 @@
   --muted: #6f685c;
   --chrome: #1f1c18;
   --chrome-text: #ece3d2;
-  --chrome-muted: rgba(236, 227, 210, 0.58);
+  --chrome-muted: rgba(236, 227, 210, 0.66);
   --chrome-line: rgba(236, 227, 210, 0.14);
   --line: rgba(42, 38, 32, 0.14);
   --accent: #3e5b34;
   --frame: #c25a22;
+  --action: #b04f1c; /* the frame orange, dark enough to carry or be small text */
   --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
   color-scheme: light;
 }
@@ -146,7 +147,7 @@ select, button, input { font: inherit; }
 .chip.ghost { background: transparent; color: inherit; border: 1px solid currentColor; font-weight: 500; opacity: 0.6; }
 .chip.ghost:hover:not(:disabled) { opacity: 1; }
 .chip.ghost:disabled { opacity: 0.25; }
-#capture { background: var(--frame); color: #fff3ea; padding: 8px 16px; }
+#capture { background: var(--action); color: #fff3ea; padding: 8px 16px; }
 #capture.stale { box-shadow: 0 0 0 3px rgba(194, 90, 34, 0.35); }
 
 /* --------------------------------------------------------------- panes */
@@ -326,7 +327,7 @@ select, button, input { font: inherit; }
 }
 #empty .big { font-size: 17px; letter-spacing: 0.01em; color: var(--ink); margin-bottom: 8px; }
 #empty .sub { line-height: 1.6; max-width: 300px; }
-#empty .sub b { color: var(--frame); font-weight: 600; }
+#empty .sub b { color: var(--action); font-weight: 600; }
 
 #busy {
   position: absolute;
@@ -394,6 +395,7 @@ select, button, input { font: inherit; }
   outline: none;
   cursor: pointer;
 }
+#seek:focus-visible { outline: 2px solid #e7b978; outline-offset: 6px; }
 #seek:disabled { cursor: default; opacity: 0.5; }
 #seek::-webkit-slider-thumb {
   -webkit-appearance: none;
@@ -431,9 +433,10 @@ select, button, input { font: inherit; }
   margin-right: 4px;
 }
 #stats b { color: #f2c59f; font-weight: 600; }
-#stats .attr { font-size: 10px; opacity: 0.7; }
+/* the license wants this whole notice visible, so it wraps rather than cuts off */
+#stats .attr { font-size: 11px; white-space: normal; }
+#stats .attr a { margin-left: 6px; color: var(--chrome-text); }
 #stats.idle .acc { color: var(--chrome-muted); }
-#stats.idle .meta { opacity: 0.7; }
 
 /* very wide: the readout sits beside the transport instead of under it */
 @media (min-width: 1680px) {
@@ -458,7 +461,9 @@ select, button, input { font: inherit; }
   z-index: 10;
 }
 
-.maplibregl-ctrl-attrib { font-size: 10px; }
+.maplibregl-ctrl-attrib { font-size: 11px; }
+/* the scale sits clear of the credit, which can take two lines */
+#map .maplibregl-ctrl-bottom-left { bottom: 34px; }
 
 /* ------------------------------------------------------- narrower screens */
 
@@ -498,7 +503,10 @@ select, button, input { font: inherit; }
   #panes { grid-template-columns: 1fr; padding: 8px; gap: 8px; }
   #map-pane { height: 62vh; min-height: 340px; }
   #spec-pane { height: 70vh; min-height: 380px; }
-  #transport { position: sticky; bottom: 0; z-index: 5; padding: 8px 12px; }
+  /* only the playback row is pinned; the readout and credits end the page */
+  #transport { display: contents; }
+  .deck { position: sticky; bottom: 0; z-index: 5; padding: 8px 12px; background: var(--chrome); color: var(--chrome-text); }
+  #stats { padding: 4px 12px 12px; background: var(--chrome); }
   #stats > div { white-space: normal; }
 }
 

@@ -100,6 +100,13 @@ let dataDims = null; // { slices, cols } of whatever matrix the worker is holdin
 
 const $ = (id) => document.getElementById(id);
 const relief = new Relief($('view'));
+// The picture's description for screen readers follows whatever is loaded.
+new MutationObserver(() => {
+  const name = $('srcname').textContent;
+  $('view').setAttribute('aria-label', name === 'no source'
+    ? '3D terrain, empty until you open a sound or picture'
+    : `3D terrain drawn from ${name}`);
+}).observe($('srcname'), { childList: true });
 
 let toastTimer = 0;
 function toast(msg) {
