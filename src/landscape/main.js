@@ -71,18 +71,12 @@ const STYLES = {
         tileSize: 256,
         maxzoom: 17,
         attribution:
-          'Map data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors, SRTM | Style © <a href="https://opentopomap.org">OpenTopoMap</a> (CC-BY-SA)',
+          'Map data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors, SRTM | Style © <a href="https://opentopomap.org">OpenTopoMap</a> (<a href="https://creativecommons.org/licenses/by-sa/3.0/">CC-BY-SA</a>)',
       },
     },
     layers: [{ id: 'otm', type: 'raster', source: 'otm' }],
   },
   streets: 'https://tiles.openfreemap.org/styles/liberty',
-};
-
-const CREDITS = {
-  '3dep': 'Elevation: USGS 3D Elevation Program.',
-  copernicus:
-    'Elevation: Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and ESA.',
 };
 
 // Audio Terrain's looks, plus one tinted like a printed topographic map.
@@ -135,7 +129,8 @@ const map = new maplibregl.Map({
   touchPitch: false,
   maxPitch: 0,
   renderWorldCopies: false,
-  attributionControl: { compact: true },
+  // always open: the map licenses want their credit in plain sight
+  attributionControl: { compact: false },
 });
 map.touchZoomRotate.disableRotation();
 map.keyboard.disableRotation();
@@ -353,14 +348,16 @@ function showStats() {
   const a = r.area;
   const cell = cellMetres(a.box, a.rows, a.rows / 2);
   const fine = a.source === 'copernicus' && cell < 30 ? ' (finer than the 30 m data, so interpolated)' : '';
-  const credit = a.source === 'mixed' ? `${CREDITS['3dep']} ${CREDITS.copernicus}` : CREDITS[a.source] || '';
   const misread = r.stats.misread ? ` · <b>${r.stats.misread.toLocaleString()}</b> cells misread as sea / land` : '';
   $('stats').classList.remove('idle');
-  $('stats').innerHTML =
-    `<div class="acc"><span class="k">Round trip</span> <b>${r.stats.rms.toFixed(2)} m</b> RMS · 99% within <b>${r.stats.p99.toFixed(1)} m</b> · worst <b>${r.stats.max.toFixed(1)} m</b>${misread}</div>` +
-    `<div class="meta">${a.label} · ${fmtM(cell)} cells${fine} · ${Math.round(r.lo).toLocaleString()}–${Math.round(r.hi).toLocaleString()} m · contours every ${r.step} m` +
-    ` · ${Math.round(r.plan.hz(0))}–${Math.round(r.plan.hz(a.rows - 1)).toLocaleString()} Hz</div>` +
-    `<div class="attr" title="${credit}">${credit || '&nbsp;'}</div>`;
+  $('stats').querySelector('.acc').innerHTML =
+    `<span class="k">Round trip</span> <b>${r.stats.rms.toFixed(2)} m</b> RMS · 99% within <b>${r.stats.p99.toFixed(1)} m</b> · worst <b>${r.stats.max.toFixed(1)} m</b>${misread}`;
+  $('stats').querySelector('.meta').innerHTML =
+    `${a.label} · ${fmtM(cell)} cells${fine} · ${Math.round(r.lo).toLocaleString()}–${Math.round(r.hi).toLocaleString()} m · contours every ${r.step} m` +
+    ` · ${Math.round(r.plan.hz(0))}–${Math.round(r.plan.hz(a.rows - 1)).toLocaleString()} Hz`;
+  const heard = `an area ${Math.round(r.lo).toLocaleString()} to ${Math.round(r.hi).toLocaleString()} metres high`;
+  $('view3d').setAttribute('aria-label', `3D terrain drawn from the sound of ${heard}`);
+  $('spec').setAttribute('aria-label', `Topographic map drawn from the sound of ${heard}`);
 }
 
 /* --------------------------------------------------------- spectrogram -- */

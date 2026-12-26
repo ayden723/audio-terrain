@@ -220,6 +220,7 @@ input { -webkit-user-select: text; user-select: text; }
   outline: none;
   cursor: pointer;
 }
+#seek:focus-visible { outline: 2px solid #e7b978; outline-offset: 6px; }
 #seek::-webkit-slider-thumb {
   -webkit-appearance: none;
   width: 11px;
@@ -404,6 +405,8 @@ input { -webkit-user-select: text; user-select: text; }
   margin-bottom: 8px;
 }
 #empty .sub { font-size: 13px; opacity: 0.75; pointer-events: auto; }
+#empty .legal { margin-top: 14px; font-size: 13px; opacity: 0.75; pointer-events: auto; }
+#empty .legal .link { margin-left: 6px; }
 #empty .link {
   background: none;
   border: 0;
